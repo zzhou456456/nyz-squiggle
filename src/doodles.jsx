@@ -84,9 +84,13 @@ export function ExampleMonster({ split = true, size = 150 }) {
     <svg viewBox={`0 0 ${STRIP_W} ${STRIP_H * 3 + gap * 2}`} width={size} className="example-monster" aria-hidden="true">
       <g className="boil">
       {parts.map((p, i) => (
-        <g key={i} transform={`translate(0 ${i * (STRIP_H + gap)})`} className={split ? '' : 'strip-in'} style={{ animationDelay: `${i * 0.35}s` }}>
-          {split && <rect x="2" y="2" width={STRIP_W - 4} height={STRIP_H - 4} rx="10" fill="none" stroke="#c9c4b4" strokeDasharray="6 7" />}
-          {p}
+        // Position on the outer group, animation on the inner one: a CSS transform
+        // animation would otherwise replace the SVG translate and stack the strips.
+        <g key={i} transform={`translate(0 ${i * (STRIP_H + gap)})`}>
+          <g className={split ? '' : 'strip-in'} style={{ animationDelay: `${i * 0.35}s` }}>
+            {split && <rect x="2" y="2" width={STRIP_W - 4} height={STRIP_H - 4} rx="10" fill="none" stroke="#c9c4b4" strokeDasharray="6 7" />}
+            {p}
+          </g>
         </g>
       ))}
       </g>
@@ -127,13 +131,15 @@ export function Monster({ round, animate = true, width }) {
       {Array.from({ length: n }, (_, i) => {
         const a = round.answers?.[bySlot[i]]
         return (
-          <g key={i} transform={`translate(0 ${i * STRIP_H})`} className={animate ? 'strip-in' : ''} style={{ animationDelay: `${i * 0.45}s` }}>
+          <g key={i} transform={`translate(0 ${i * STRIP_H})`}>
+          <g className={animate ? 'strip-in' : ''} style={{ animationDelay: `${i * 0.45}s` }}>
             {a && !a.pass ? <Strokes strokes={a.strokes} /> : (
               <g>
                 <path d={`M${STRIP_W / 2 - 30} ${STRIP_H / 2 - 20} q30 -26 60 0 q10 30 -30 34 q-40 -4 -30 -34`} {...line} stroke="#c9c4b4" strokeDasharray="5 6" />
                 <text x={STRIP_W / 2} y={STRIP_H / 2 + 8} textAnchor="middle" fontSize="34" fill="#b9b3a3" fontFamily="Gaegu, cursive">?</text>
               </g>
             )}
+          </g>
           </g>
         )
       })}
