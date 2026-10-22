@@ -46,6 +46,9 @@ export function buildTables(code, room) {
         skips: all.filter(([, a]) => a.pass).length,
         reveal: round.forcedReveal ? 'majority' : st.all ? 'all' : 'not revealed',
         seconds_to_last_drawing: lastAt && round.startedAt ? sec(lastAt - round.startedAt) : '',
+        credits_flipped: Object.keys(round.credits || {}).length,
+        ready_to_move_on: Object.keys(round.ready || {}).length,
+        players_using_stamps: all.filter(([, a]) => (a.strokes || []).some((x) => x.stamp)).length,
       })
       all.forEach(([pid, a]) => {
         answers.push({
@@ -53,6 +56,7 @@ export function buildTables(code, room) {
           player: as(pid), skipped: !!a.pass, strokes: a.pass ? 0 : (a.strokes || []).length,
           ink_length: a.pass ? 0 : inkLength(a.strokes),
           colors_used: a.pass ? 0 : new Set((a.strokes || []).map((x) => x.c)).size,
+          used_stamps: !a.pass && (a.strokes || []).some((x) => x.stamp),
           seconds_to_submit: sec(a.ms),
         })
       })
@@ -84,7 +88,12 @@ export function buildTables(code, room) {
     seconds: sec(e.ms), strokes: e.strokes ?? '', ink: e.ink ?? '',
   }))
 
-  return { players: playerRows, rounds, answers, survey, events: eventRows }
+  const votes = Object.entries(room.votes || {}).map(([pid, key]) => {
+    const [g, r] = String(key).split(':')
+    return { session: code, player: as(pid), voted_group: g, voted_monster: Number(r) + 1, own_group: room.players?.[pid]?.group === g }
+  })
+
+  return { players: playerRows, rounds, answers, survey, votes, events: eventRows }
 }
 
 export async function exportSession(code) {

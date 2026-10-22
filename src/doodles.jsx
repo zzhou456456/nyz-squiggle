@@ -23,7 +23,8 @@ const blob = { ...line, fill: '#fff' }
 // A waving ghost-ish blob, after the reference sketches.
 export function Ghost({ size = 90, className = '' }) {
   return (
-    <svg viewBox="0 0 120 110" width={size} height={size * 0.92} className={`boil ${className}`} aria-hidden="true">
+    <svg viewBox="0 0 120 110" width={size} height={size * 0.92} className={className} aria-hidden="true">
+      <g className="boil">
       <path {...blob} d="M30 92 C18 70 22 30 52 22 C82 14 98 40 96 62 L112 50 C118 48 120 56 114 60 L96 72 C94 86 90 96 76 98 C64 100 58 92 50 96 C42 100 34 98 30 92 Z" />
       <path {...line} d="M30 58 L10 52 C4 50 4 60 10 60 L30 66" />
       <circle cx="54" cy="44" r="2.6" fill={INK.k} />
@@ -31,6 +32,7 @@ export function Ghost({ size = 90, className = '' }) {
       <ellipse cx="62" cy="56" rx="5" ry="6" {...line} />
       <circle cx="46" cy="54" r="5" fill="#f9c6c0" />
       <circle cx="80" cy="54" r="5" fill="#f9c6c0" />
+      </g>
     </svg>
   )
 }
@@ -38,7 +40,8 @@ export function Ghost({ size = 90, className = '' }) {
 // Little spiky critter for empty states and the lobby.
 export function Critter({ size = 70, color = INK.b }) {
   return (
-    <svg viewBox="0 0 100 100" width={size} height={size} className="boil" aria-hidden="true">
+    <svg viewBox="0 0 100 100" width={size} height={size} aria-hidden="true">
+      <g className="boil">
       {[...Array(9)].map((_, i) => {
         const a = (-160 + i * 18) * (Math.PI / 180)
         return <path key={i} {...line} stroke={color} d={`M${50 + 26 * Math.cos(a)} ${52 + 26 * Math.sin(a)} L${50 + 40 * Math.cos(a)} ${52 + 40 * Math.sin(a)}`} />
@@ -48,6 +51,7 @@ export function Critter({ size = 70, color = INK.b }) {
       <circle cx="58" cy="54" r="2.4" fill={INK.k} />
       <path {...line} d="M44 64 Q50 69 56 64" />
       <path {...line} stroke={color} d="M38 82 L34 94 M62 82 L66 94" />
+      </g>
     </svg>
   )
 }
@@ -77,13 +81,15 @@ export function ExampleMonster({ split = true, size = 150 }) {
     </g>,
   ]
   return (
-    <svg viewBox={`0 0 ${STRIP_W} ${STRIP_H * 3 + gap * 2}`} width={size} className="boil example-monster" aria-hidden="true">
+    <svg viewBox={`0 0 ${STRIP_W} ${STRIP_H * 3 + gap * 2}`} width={size} className="example-monster" aria-hidden="true">
+      <g className="boil">
       {parts.map((p, i) => (
         <g key={i} transform={`translate(0 ${i * (STRIP_H + gap)})`} className={split ? '' : 'strip-in'} style={{ animationDelay: `${i * 0.35}s` }}>
           {split && <rect x="2" y="2" width={STRIP_W - 4} height={STRIP_H - 4} rx="10" fill="none" stroke="#c9c4b4" strokeDasharray="6 7" />}
           {p}
         </g>
       ))}
+      </g>
     </svg>
   )
 }
@@ -116,7 +122,8 @@ export function Monster({ round, animate = true, width }) {
   const n = Object.keys(slots).length
   const bySlot = Object.fromEntries(Object.entries(slots).map(([pid, s]) => [s, pid]))
   return (
-    <svg viewBox={`0 0 ${STRIP_W} ${STRIP_H * n}`} width={width} className="monster boil" role="img" aria-label="Your group's monster">
+    <svg viewBox={`0 0 ${STRIP_W} ${STRIP_H * n}`} width={width} className="monster" role="img" aria-label="Your group's monster">
+      <g className={animate ? 'boil' : ''}>
       {Array.from({ length: n }, (_, i) => {
         const a = round.answers?.[bySlot[i]]
         return (
@@ -130,6 +137,7 @@ export function Monster({ round, animate = true, width }) {
           </g>
         )
       })}
+      </g>
     </svg>
   )
 }

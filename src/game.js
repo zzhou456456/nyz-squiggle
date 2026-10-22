@@ -110,3 +110,7 @@ export function joinUrl(code) {
   const { origin, pathname } = window.location
   return `${origin}${pathname}?room=${code}`
 }
+
+// A monster worth showing: at least one person actually drew something.
+export const hasDrawing = (round) => !!round?.slots
+  && Object.values(round.answers || {}).some((a) => !a.pass && a.strokes?.length)

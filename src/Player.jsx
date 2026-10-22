@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { dbGet, dbListen, dbSet, dbTransaction, dbUpdate, logEvent } from './db'
 import {
-  assignSlots, inkLength, newId, orderedMembers, partName, roundState, seamsFor, themeFor,
+  assignSlots, hasDrawing, inkLength, newId, orderedMembers, partName, roundState, seamsFor, themeFor,
 } from './game'
 import { Critter, Monster, PartDiagram } from './doodles'
 import DrawPad from './DrawPad'
@@ -73,8 +73,20 @@ export default function Player({ code, onLeave }) {
 
   const gid = me.group
   const group = groups[gid]
-  if (meta.status === 'ended' || (group.round || 0) >= meta.rounds) {
+  if (meta.status === 'ended') {
     return <Finale code={code} pid={pid} gid={gid} group={group} players={players} />
+  }
+  if (meta.status === 'parade') {
+    return <Vote code={code} pid={pid} gid={gid} groups={groups} />
+  }
+  if ((group.round || 0) >= meta.rounds) {
+    return (
+      <main className="screen stack center">
+        <h2 className="hand big-title">All done!</h2>
+        <p className="muted">Waiting for the other groups. Then: the monster parade on the big screen 🏆</p>
+        <Gallery gid={gid} group={group} />
+      </main>
+    )
   }
   return <Round code={code} pid={pid} gid={gid} group={group} players={players} rounds={meta.rounds} />
 }
@@ -229,32 +241,106 @@ function Drawing({ code, base, pid, gid, r, round, st, theme }) {
 function Reveal({ code, base, gid, r, round, players, pid, last }) {
   const n = Object.keys(round.slots).length
   const order = Object.entries(round.slots).sort((a, b) => a[1] - b[1])
+  const shown = round.credits || {}
+  const ready = Object.keys(round.ready || {})
+  const need = Math.ceil(n / 2)
+  const imReady = !!round.ready?.[pid]
 
-  async function next() {
-    const committed = await dbTransaction(`${base}/round`, (cur) => ((cur || 0) === r ? r + 1 : undefined))
-    if (committed) await logEvent(code, 'next_round', { pid, gid, r })
+  // Move on once a majority is ready, so one quick tap can't cut off everyone else's laugh.
+  useEffect(() => {
+    if (ready.length < need) return
+    dbTransaction(`${base}/round`, (cur) => ((cur || 0) === r ? r + 1 : undefined))
+      .then((ok) => ok && logEvent(code, 'next_round', { gid, r, ready: ready.length }))
+  }, [ready.length, need, base, r, code, gid])
+
+  async function flip(slot) {
+    if (shown[slot]) return
+    await dbUpdate(`${base}/rounds/${r}/credits`, { [slot]: true })
+    await logEvent(code, 'credit_reveal', { pid, gid, r, slot })
   }
+
+  async function markReady() {
+    await dbUpdate(`${base}/rounds/${r}/ready`, { [pid]: true })
+    await logEvent(code, 'ready', { pid, gid, r })
+  }
+
+  const allShown = order.every(([, sl]) => shown[sl])
+  const empty = !hasDrawing(round)
 
   return (
     <section className="stack center">
       <h2 className="hand big-title">Ta-da!</h2>
+      <p className="cue">Put one phone in the middle 👀</p>
       <Monster round={round} width="100%" />
-      <ul className="credits">
-        {order.map(([p, s]) => (
-          <li key={p}><span className="muted">{partName(n, s)}</span> {nameOf(players, p)}</li>
+      {empty ? <p className="hand big">Everyone skipped this one 😅 Next!</p> : (
+        <p className="hand big">{allShown ? 'Give it a name together!' : 'Who drew what? Point, then tap to check'}</p>
+      )}
+      {!empty && <div className="credit-cards">
+        {order.map(([p, sl]) => (
+          <button key={sl} type="button" className={shown[sl] ? 'credit flipped' : 'credit'} onClick={() => flip(sl)}>
+            <span className="part">{partName(n, sl)}</span>
+            <span className="who">{shown[sl] ? nameOf(players, p) : '❓'}</span>
+          </button>
         ))}
-      </ul>
-      <p className="muted">Give it a name together 👀</p>
-      <button className="primary wide" onClick={next}>{last ? 'Finish' : 'Next monster →'}</button>
+      </div>}
+      {imReady ? (
+        <p className="muted">Ready · waiting for {Math.max(0, need - ready.length)} more <span className="dots-inline">{'●'.repeat(ready.length)}{'○'.repeat(Math.max(0, n - ready.length))}</span></p>
+      ) : (
+        <button className="primary wide" onClick={markReady}>
+          {last ? 'We\'re done ✓' : 'Ready for the next one →'}
+          {ready.length > 0 && <span className="small"> ({ready.length}/{n})</span>}
+        </button>
+      )}
     </section>
+  )
+}
+
+function Gallery({ gid, group }) {
+  const monsters = Object.entries(group.rounds || {}).filter(([, rd]) => hasDrawing(rd))
+  return (
+    <div className="gallery">
+      {monsters.map(([r, rd]) => (
+        <figure key={r} className="card">
+          <Monster round={rd} animate={false} width="100%" />
+          <figcaption className="muted small">{themeFor(gid, Number(r)).emoji} Monster {Number(r) + 1}</figcaption>
+        </figure>
+      ))}
+    </div>
+  )
+}
+
+// Room-wide finale: everyone votes for a favourite monster. Groups compete, people don't.
+function Vote({ code, pid, gid, groups }) {
+  const [mine, setMine] = useState(undefined)
+  useEffect(() => dbListen(`rooms/${code}/votes/${pid}`, setMine), [code, pid])
+  const all = Object.entries(groups).flatMap(([g, grp]) => Object.entries(grp.rounds || {})
+    .filter(([, rd]) => hasDrawing(rd))
+    .map(([r, rd]) => ({ key: `${g}:${r}`, g, r: Number(r), rd })))
+
+  async function vote(m) {
+    await dbSet(`rooms/${code}/votes/${pid}`, m.key)
+    await logEvent(code, 'vote', { pid, gid, for: m.key, own: m.g === gid })
+  }
+
+  return (
+    <main className="screen stack center">
+      <h2 className="hand big-title">Monster parade 🏆</h2>
+      <p className="hand big">{mine ? 'Vote in! Look at the big screen 👀' : 'Tap your favourite monster'}</p>
+      <div className="gallery">
+        {all.map((m) => (
+          <button key={m.key} type="button" className={mine === m.key ? 'card vote on' : 'card vote'} onClick={() => vote(m)}>
+            <Monster round={m.rd} animate={false} width="100%" />
+            <span className="small">Group {m.g.slice(1)}{m.g === gid ? ' (yours)' : ''} · {themeFor(m.g, m.r).emoji}</span>
+          </button>
+        ))}
+      </div>
+    </main>
   )
 }
 
 function Finale({ code, pid, gid, group, players }) {
   const [done, setDone] = useState(null)
   const logged = useRef(false)
-  const monsters = Object.entries(group.rounds || {}).filter(([, rd]) => rd.slots && rd.answers)
-
   useEffect(() => {
     if (!logged.current) { logged.current = true; logEvent(code, 'roster_view', { pid, gid }) }
     dbGet(`rooms/${code}/survey/${pid}`).then((s) => setDone(!!s))
@@ -263,14 +349,7 @@ function Finale({ code, pid, gid, group, players }) {
   return (
     <main className="screen stack">
       <h2 className="hand big-title">Your monsters</h2>
-      <div className="gallery">
-        {monsters.map(([r, rd]) => (
-          <figure key={r} className="card">
-            <Monster round={rd} animate={false} width="100%" />
-            <figcaption className="muted small">{themeFor(gid, Number(r)).emoji} Monster {Number(r) + 1}</figcaption>
-          </figure>
-        ))}
-      </div>
+      <Gallery gid={gid} group={group} />
       <div className="card stack">
         <p className="hand big">Made with</p>
         <ul className="chips">
