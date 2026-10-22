@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { dbGet, dbListen, dbSet, dbTransaction, dbUpdate, logEvent } from './db'
-import { chooserFor, matchBuckets, newId, orderedMembers, roundState } from './game'
-import { DEPTHS, promptOptions } from './prompts'
+import {
+  assignSlots, inkLength, newId, orderedMembers, partName, roundState, seamsFor, themeFor,
+} from './game'
+import { Critter, Monster, PartDiagram } from './doodles'
+import DrawPad from './DrawPad'
 import HowToPlay from './HowToPlay'
 
-const pidKey = (code) => `samepage:${code}`
+const pidKey = (code) => `squiggle:${code}`
 
 export default function Player({ code, onLeave }) {
   const [pid, setPid] = useState(() => sessionStorage.getItem(pidKey(code)))
@@ -33,6 +36,7 @@ export default function Player({ code, onLeave }) {
   if (meta === null) {
     return (
       <main className="screen center stack">
+        <Critter color="#e8432e" />
         <p className="error">There's no room called {code}.</p>
         <button onClick={onLeave}>Try another code</button>
       </main>
@@ -59,8 +63,9 @@ export default function Player({ code, onLeave }) {
     return (
       <main className="screen center stack">
         <p className="muted small">Room {code}</p>
-        <h2>You're in, {me.name}!</h2>
-        <p className="muted">{n === 1 ? 'Waiting for others to join…' : `${n} people here. Waiting for the host to start.`}</p>
+        <Critter />
+        <h2 className="hand">You're in, {me.name}!</h2>
+        <p className="muted">{n === 1 ? 'Waiting for others…' : `${n} people here · waiting for the host`}</p>
         <HowToPlay />
       </main>
     )
@@ -97,18 +102,18 @@ function NameEntry({ onJoin }) {
   const [busy, setBusy] = useState(false)
   return (
     <main className="screen center">
-      <h1 className="logo">SamePage</h1>
+      <h1 className="logo">Squiggle</h1>
       <form className="card stack" onSubmit={async (e) => {
         e.preventDefault()
         if (!name.trim()) return
         setBusy(true)
         await onJoin(name.trim().slice(0, 20))
       }}>
-        <label htmlFor="name">What should your group call you?</label>
+        <label htmlFor="name">Your name</label>
         <input id="name" value={name} maxLength={20} autoComplete="given-name"
           placeholder="First name or nickname" onChange={(e) => setName(e.target.value)} />
-        <p className="muted small">Only your group sees this. It is not saved with the study data.</p>
-        <button className="primary" disabled={busy || !name.trim()}>Join</button>
+        <p className="muted small">Only your group sees it. It's never saved with the study data.</p>
+        <button className="primary" disabled={busy || !name.trim()}>Join →</button>
       </form>
     </main>
   )
@@ -116,37 +121,36 @@ function NameEntry({ onJoin }) {
 
 const nameOf = (players, pid) => players[pid]?.name || 'Someone'
 
-function matchesSoFar(group, upTo) {
-  let n = 0
-  for (let r = 0; r < upTo; r++) {
-    if (matchBuckets(group.rounds?.[r]?.answers)[0]?.length >= 2) n++
-  }
-  return n
-}
-
 function Round({ code, pid, gid, group, players, rounds }) {
   const r = group.round || 0
   const round = group.rounds?.[r]
   const st = roundState(round)
-  const members = orderedMembers(group)
   const base = `rooms/${code}/groups/${gid}`
+  const theme = themeFor(gid, r)
+
+  // The first phone to get here sets up the round: who draws which strip.
+  useEffect(() => {
+    if (round?.slots) return
+    const members = orderedMembers(group)
+    dbTransaction(`${base}/rounds/${r}`, (cur) => {
+      if (cur?.slots) return undefined
+      return { ...(cur || {}), startedAt: Date.now(), slots: assignSlots(members, r) }
+    }).then((ok) => ok && logEvent(code, 'round_start', { gid, r, size: members.length }))
+  }, [round?.slots, base, r, group, code, gid])
 
   return (
     <main className="screen stack">
       <header className="round-head">
-        <span>Group {gid.slice(1)}</span>
-        <span>Round {r + 1} of {rounds}</span>
-        <span>{matchesSoFar(group, r)} {matchesSoFar(group, r) === 1 ? 'match' : 'matches'}</span>
+        <span>Monster {r + 1} of {rounds}</span>
+        <span className="theme"><span aria-hidden="true">{theme.emoji}</span> {theme.word}</span>
       </header>
       <ul className="chips">
-        {members.map((m) => <li key={m} className={m === pid ? 'chip me' : 'chip'}>{nameOf(players, m)}</li>)}
+        {orderedMembers(group).map((m) => <li key={m} className={m === pid ? 'chip me' : 'chip'}>{nameOf(players, m)}</li>)}
       </ul>
 
-      {st.phase === 'picking' && (
-        <Picking key={r} code={code} base={base} pid={pid} gid={gid} r={r} group={group} players={players} />
-      )}
-      {st.phase === 'answering' && (
-        <Answering key={r} code={code} base={base} pid={pid} gid={gid} r={r} round={round} st={st} />
+      {st.phase === 'starting' && <p className="muted center">Getting paper ready…</p>}
+      {st.phase === 'drawing' && (
+        <Drawing key={r} code={code} base={base} pid={pid} gid={gid} r={r} round={round} st={st} theme={theme} />
       )}
       {st.phase === 'revealed' && (
         <Reveal code={code} base={base} gid={gid} r={r} round={round} players={players} pid={pid} last={r + 1 >= rounds} />
@@ -155,66 +159,24 @@ function Round({ code, pid, gid, group, players, rounds }) {
   )
 }
 
-function Picking({ code, base, pid, gid, r, group, players }) {
-  const chooser = chooserFor(group, r)
-  const mine = chooser === pid
-  const [override, setOverride] = useState(false)
-  const [canOverride, setCanOverride] = useState(false)
-
-  useEffect(() => {
-    const t = setTimeout(() => setCanOverride(true), 15000)
-    return () => clearTimeout(t)
-  }, [])
-
-  async function pick(opt) {
-    const committed = await dbTransaction(`${base}/rounds/${r}`, (cur) => {
-      if (cur?.prompt) return undefined
-      return {
-        ...(cur || {}),
-        prompt: opt,
-        startedAt: Date.now(),
-        expected: Object.fromEntries(orderedMembers(group).map((m) => [m, true])),
-      }
-    })
-    if (committed) await logEvent(code, 'prompt_pick', { pid, gid, r, depth: opt.depth, byChooser: mine })
-  }
-
-  if (mine || override) {
-    return (
-      <section className="stack">
-        <h2>Pick this round's prompt</h2>
-        <p className="muted">Choose whichever feels right for your group.</p>
-        {promptOptions(gid, r).map((opt) => (
-          <button key={opt.depth} className="option" onClick={() => pick(opt)}>
-            <span className={`depth depth-${opt.depth}`}>{opt.depth}</span>
-            {opt.text}
-          </button>
-        ))}
-      </section>
-    )
-  }
-  return (
-    <section className="card center stack">
-      <p>{nameOf(players, chooser)} is picking a prompt…</p>
-      {canOverride && <button className="link" onClick={() => setOverride(true)}>Pick one instead</button>}
-    </section>
-  )
-}
-
-function Answering({ code, base, pid, gid, r, round, st }) {
+function Drawing({ code, base, pid, gid, r, round, st, theme }) {
   const shownAt = useRef(Date.now())
-  const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
-  const expected = st.expected.includes(pid)
+  const slot = round.slots[pid]
+  const n = Object.keys(round.slots).length
   const mine = round.answers?.[pid]
+  const seams = seamsFor(gid, r, n)
 
-  async function submit(pass) {
+  async function submit(strokes) {
     setBusy(true)
     const ms = Date.now() - shownAt.current
-    const answer = pass ? { pass: true, ms, at: Date.now() } : { text: text.trim().slice(0, 40), ms, at: Date.now() }
+    const answer = strokes ? { strokes, ms, at: Date.now() } : { pass: true, ms, at: Date.now() }
     await dbSet(`${base}/rounds/${r}/answers/${pid}`, answer)
-    await logEvent(code, pass ? 'pass' : 'submit', {
-      pid, gid, r, depth: round.prompt.depth, ms, chars: pass ? 0 : answer.text.length,
+    await logEvent(code, strokes ? 'draw_submit' : 'pass', {
+      pid, gid, r, slot, ms,
+      strokes: strokes ? strokes.length : 0,
+      ink: strokes ? inkLength(strokes) : 0,
+      colors: strokes ? new Set(strokes.map((s) => s.c)).size : 0,
     })
   }
 
@@ -223,39 +185,50 @@ function Answering({ code, base, pid, gid, r, round, st }) {
     await logEvent(code, 'force_reveal', { pid, gid, r, answered: st.answered.length, expected: st.expected.length })
   }
 
+  if (slot === undefined) {
+    return (
+      <div className="card center stack">
+        <Critter />
+        <p>You'll join from the next monster. Watch along!</p>
+        <p className="big">{st.answered.length} / {st.expected.length} done</p>
+      </div>
+    )
+  }
+
+  if (mine) {
+    return (
+      <div className="card center stack">
+        <Critter color="#f2b705" />
+        <p className="big">{st.answered.length} / {st.expected.length} done</p>
+        <p className="muted">No peeking. Wait for the reveal!</p>
+        {st.majority && !st.all && <button onClick={revealNow}>Reveal now</button>}
+      </div>
+    )
+  }
+
   return (
     <section className="stack">
-      <div className="card prompt">
-        <span className={`depth depth-${round.prompt.depth}`}>{round.prompt.depth}</span>
-        <h2>{round.prompt.text}</h2>
+      <div className="draw-head">
+        <PartDiagram n={n} slot={slot} />
+        <p className="hint">
+          Draw the <strong>{partName(n, slot).toLowerCase()}</strong> of a {theme.emoji} monster.
+          {n > 1 && <> Start your lines on the <span className="dot-icon" aria-hidden="true" /> dots.</>}
+        </p>
       </div>
-      {expected && !mine ? (
-        <form className="stack" onSubmit={(e) => { e.preventDefault(); if (text.trim()) submit(false) }}>
-          <input value={text} maxLength={40} autoFocus placeholder="Your answer"
-            onChange={(e) => setText(e.target.value)} aria-label="Your answer" />
-          <p className="muted small">Try to write what you think others will write.</p>
-          <button className="primary" disabled={busy || !text.trim()}>Lock it in</button>
-          <button type="button" className="link" disabled={busy} onClick={() => submit(true)}>Pass this one</button>
-        </form>
-      ) : (
-        <div className="card center stack">
-          {!expected && <p>You'll join in from the next round. Watch along!</p>}
-          <p className="big">{st.answered.length} of {st.expected.length} in</p>
-          {expected && st.majority && !st.all && (
-            <button onClick={revealNow}>Reveal now</button>
-          )}
-        </div>
-      )}
+      <DrawPad
+        top={slot > 0 ? seams[slot - 1] : null}
+        bottom={slot < n - 1 ? seams[slot] : null}
+        busy={busy}
+        onDone={submit}
+        onPass={() => submit(null)}
+      />
     </section>
   )
 }
 
 function Reveal({ code, base, gid, r, round, players, pid, last }) {
-  const buckets = matchBuckets(round.answers)
-  const matched = buckets.filter((b) => b.length >= 2)
-  const singles = buckets.filter((b) => b.length < 2).flat()
-  const passed = Object.entries(round.answers || {}).filter(([, a]) => a.pass).map(([p]) => p)
-  const text = (p) => round.answers[p].text
+  const n = Object.keys(round.slots).length
+  const order = Object.entries(round.slots).sort((a, b) => a[1] - b[1])
 
   async function next() {
     const committed = await dbTransaction(`${base}/round`, (cur) => ((cur || 0) === r ? r + 1 : undefined))
@@ -263,75 +236,67 @@ function Reveal({ code, base, gid, r, round, players, pid, last }) {
   }
 
   return (
-    <section className="stack">
-      <div className="card prompt">
-        <span className={`depth depth-${round.prompt.depth}`}>{round.prompt.depth}</span>
-        <h2>{round.prompt.text}</h2>
-      </div>
-      {matched.length > 0 ? (
-        matched.map((b) => (
-          <div key={b.join()} className="card match">
-            <p className="big">Match! “{text(b[0])}”</p>
-            <p>{b.map((p) => nameOf(players, p)).join(' & ')}</p>
-          </div>
-        ))
-      ) : (
-        <div className="card"><p className="big">No match this time.</p><p className="muted">Whose answer was closest? Talk it out.</p></div>
-      )}
-      {singles.length > 0 && (
-        <ul className="answers">
-          {singles.map((p) => <li key={p}><strong>{nameOf(players, p)}</strong> {text(p)}</li>)}
-        </ul>
-      )}
-      {passed.length > 0 && <p className="muted small">Passed: {passed.map((p) => nameOf(players, p)).join(', ')}</p>}
-      <button className="primary" onClick={next}>{last ? 'Finish' : 'Next round'}</button>
+    <section className="stack center">
+      <h2 className="hand big-title">Ta-da!</h2>
+      <Monster round={round} width="100%" />
+      <ul className="credits">
+        {order.map(([p, s]) => (
+          <li key={p}><span className="muted">{partName(n, s)}</span> {nameOf(players, p)}</li>
+        ))}
+      </ul>
+      <p className="muted">Give it a name together 👀</p>
+      <button className="primary wide" onClick={next}>{last ? 'Finish' : 'Next monster →'}</button>
     </section>
   )
 }
 
-// One thing about each groupmate, taken from what they already typed (deepest prompt first).
-function oneThing(group, pid) {
-  let best = null
-  Object.values(group.rounds || {}).forEach((round) => {
-    const a = round.answers?.[pid]
-    if (!a || a.pass || !round.prompt) return
-    const d = DEPTHS.indexOf(round.prompt.depth)
-    if (!best || d >= best.d) best = { d, text: a.text, prompt: round.prompt.text }
-  })
-  return best
-}
-
 function Finale({ code, pid, gid, group, players }) {
-  const others = orderedMembers(group).filter((m) => m !== pid)
   const [done, setDone] = useState(null)
+  const logged = useRef(false)
+  const monsters = Object.entries(group.rounds || {}).filter(([, rd]) => rd.slots && rd.answers)
 
   useEffect(() => {
-    logEvent(code, 'roster_view', { pid, gid })
+    if (!logged.current) { logged.current = true; logEvent(code, 'roster_view', { pid, gid }) }
     dbGet(`rooms/${code}/survey/${pid}`).then((s) => setDone(!!s))
   }, [code, pid, gid])
 
   return (
     <main className="screen stack">
-      <h2>Your group today</h2>
-      <p className="muted">Screenshot this so you remember who you met.</p>
-      <ul className="roster">
-        {others.map((m) => {
-          const t = oneThing(group, m)
-          return (
-            <li key={m} className="card">
-              <p className="big">{nameOf(players, m)}</p>
-              {t && <p>said “{t.text}” to <em>{t.prompt.toLowerCase()}</em></p>}
-            </li>
-          )
-        })}
-      </ul>
-      {done === false && <Survey code={code} pid={pid} gid={gid} groupSize={others.length + 1} onDone={() => setDone(true)} />}
+      <h2 className="hand big-title">Your monsters</h2>
+      <div className="gallery">
+        {monsters.map(([r, rd]) => (
+          <figure key={r} className="card">
+            <Monster round={rd} animate={false} width="100%" />
+            <figcaption className="muted small">{themeFor(gid, Number(r)).emoji} Monster {Number(r) + 1}</figcaption>
+          </figure>
+        ))}
+      </div>
+      <div className="card stack">
+        <p className="hand big">Made with</p>
+        <ul className="chips">
+          {orderedMembers(group).map((m) => <li key={m} className={m === pid ? 'chip me' : 'chip'}>{nameOf(players, m)}</li>)}
+        </ul>
+        <p className="muted small">Screenshot this so you remember who you met.</p>
+      </div>
+      {done === false && <Survey code={code} pid={pid} gid={gid} groupSize={orderedMembers(group).length} onDone={() => setDone(true)} />}
       {done && <p className="card center">Thanks! You can close this page.</p>}
     </main>
   )
 }
 
-const SCALE = [1, 2, 3, 4, 5]
+const FACES = ['😣', '🙁', '😐', '🙂', '😄']
+
+function Faces({ value, onPick }) {
+  return (
+    <div className="scale">
+      {FACES.map((f, i) => (
+        <button type="button" key={f} className={value === i + 1 ? 'on' : ''} aria-label={`${i + 1} of 5`} onClick={() => onPick(i + 1)}>
+          <span className="face">{f}</span><span className="small">{i + 1}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
 
 function Survey({ code, pid, gid, groupSize, onDone }) {
   const [a, setA] = useState({ comfort: 0, again: 0, l1: '', vsBefore: '', comment: '' })
@@ -347,34 +312,28 @@ function Survey({ code, pid, gid, groupSize, onDone }) {
 
   return (
     <form className="card stack survey" onSubmit={submit}>
-      <h3>4 quick questions (anonymous)</h3>
+      <h3 className="hand">4 quick questions <span className="muted small">(anonymous)</span></h3>
       <fieldset>
-        <legend>How comfortable did you feel during the game?</legend>
-        <div className="scale">{SCALE.map((n) => (
-          <button type="button" key={n} className={a.comfort === n ? 'on' : ''} onClick={() => set('comfort', n)}>{n}</button>
-        ))}</div>
-        <div className="scale-labels"><span>Very uncomfortable</span><span>Very comfortable</span></div>
+        <legend>How comfortable did you feel?</legend>
+        <Faces value={a.comfort} onPick={(v) => set('comfort', v)} />
       </fieldset>
       <fieldset>
-        <legend>Would you want to play this at a club meeting?</legend>
-        <div className="scale">{SCALE.map((n) => (
-          <button type="button" key={n} className={a.again === n ? 'on' : ''} onClick={() => set('again', n)}>{n}</button>
-        ))}</div>
-        <div className="scale-labels"><span>Not at all</span><span>Definitely</span></div>
+        <legend>Play this at a club meeting?</legend>
+        <Faces value={a.again} onPick={(v) => set('again', v)} />
       </fieldset>
       <fieldset>
-        <legend>Compared with icebreakers you've done before, this was…</legend>
-        <div className="choices">{['Less awkward', 'About the same', 'More awkward'].map((v) => (
-          <button type="button" key={v} className={a.vsBefore === v ? 'on' : ''} onClick={() => set('vsBefore', v)}>{v}</button>
+        <legend>Compared with other icebreakers…</legend>
+        <div className="choices">{[['Less awkward', '😌'], ['About the same', '😐'], ['More awkward', '😬']].map(([v, f]) => (
+          <button type="button" key={v} className={a.vsBefore === v ? 'on' : ''} onClick={() => set('vsBefore', v)}>{f} {v}</button>
         ))}</div>
       </fieldset>
       <fieldset>
         <legend>Is English your first language?</legend>
-        <div className="choices">{['Yes', 'No', 'Prefer not to say'].map((v) => (
+        <div className="choices row3">{['Yes', 'No', 'Prefer not to say'].map((v) => (
           <button type="button" key={v} className={a.l1 === v ? 'on' : ''} onClick={() => set('l1', v)}>{v}</button>
         ))}</div>
       </fieldset>
-      <label>Anything that felt awkward? (optional)
+      <label>Anything awkward? (optional)
         <textarea rows={2} maxLength={300} value={a.comment} onChange={(e) => set('comment', e.target.value)} />
       </label>
       <button className="primary" disabled={!ready}>Send</button>

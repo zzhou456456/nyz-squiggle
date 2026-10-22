@@ -1,7 +1,7 @@
 // Turns one session into CSV files for the notebook's raw-data links.
-// Players appear as P1, P2… in join order. Names and answer text are never exported.
+// Players appear as P1, P2… in join order. Names and drawings are never exported, only counts and timings.
 import { dbGet } from './db'
-import { matchBuckets, normalize, roundState } from './game'
+import { inkLength, partName, roundState, themeFor } from './game'
 
 function csv(rows) {
   if (!rows.length) return ''
@@ -35,27 +35,25 @@ export function buildTables(code, room) {
   const rounds = []
   Object.entries(room.groups || {}).forEach(([gid, g]) => {
     Object.entries(g.rounds || {}).forEach(([r, round]) => {
-      if (!round.prompt) return
+      if (!round.slots) return
       const st = roundState(round)
-      const buckets = matchBuckets(round.answers)
-      const matchedPids = new Set(buckets.filter((b) => b.length >= 2).flat())
+      const n = Object.keys(round.slots).length
       const all = Object.entries(round.answers || {})
       const lastAt = Math.max(0, ...all.map(([, a]) => a.at || 0))
       rounds.push({
-        session: code, group: gid, round: Number(r) + 1, depth: round.prompt.depth,
-        expected: st.expected.length, answered: st.answered.length,
-        passes: all.filter(([, a]) => a.pass).length,
-        largest_match: buckets[0]?.length || 0,
+        session: code, group: gid, round: Number(r) + 1, theme: themeFor(gid, Number(r)).word,
+        group_size: n, answered: st.answered.length,
+        skips: all.filter(([, a]) => a.pass).length,
         reveal: round.forcedReveal ? 'majority' : st.all ? 'all' : 'not revealed',
-        picked_by_chooser: events.find((e) => e.type === 'prompt_pick' && e.gid === gid && e.r === Number(r))?.byChooser ?? '',
-        seconds_to_last_answer: lastAt && round.startedAt ? sec(lastAt - round.startedAt) : '',
+        seconds_to_last_drawing: lastAt && round.startedAt ? sec(lastAt - round.startedAt) : '',
       })
       all.forEach(([pid, a]) => {
         answers.push({
-          session: code, group: gid, round: Number(r) + 1, depth: round.prompt.depth,
-          player: as(pid), passed: !!a.pass, chars: a.pass ? 0 : (a.text || '').length,
-          words: a.pass ? 0 : normalize(a.text).split(' ').filter(Boolean).length,
-          seconds_to_submit: sec(a.ms), matched: matchedPids.has(pid),
+          session: code, group: gid, round: Number(r) + 1, part: partName(n, round.slots[pid]),
+          player: as(pid), skipped: !!a.pass, strokes: a.pass ? 0 : (a.strokes || []).length,
+          ink_length: a.pass ? 0 : inkLength(a.strokes),
+          colors_used: a.pass ? 0 : new Set((a.strokes || []).map((x) => x.c)).size,
+          seconds_to_submit: sec(a.ms),
         })
       })
     })
@@ -66,10 +64,9 @@ export function buildTables(code, room) {
     return {
       session: code, player: as(pid), group: p.group || '',
       late_join: !!t0 && p.joinedAt > t0,
-      answers: mine.filter((a) => !a.passed).length,
-      passes: mine.filter((a) => a.passed).length,
-      matches: mine.filter((a) => a.matched).length,
-      prompts_picked: events.filter((e) => e.type === 'prompt_pick' && e.pid === pid).length,
+      drawings: mine.filter((a) => !a.skipped).length,
+      skips: mine.filter((a) => a.skipped).length,
+      total_ink: mine.reduce((t, a) => t + a.ink_length, 0),
       viewed_roster: events.some((e) => e.type === 'roster_view' && e.pid === pid),
       did_survey: !!room.survey?.[pid],
     }
@@ -84,7 +81,7 @@ export function buildTables(code, room) {
   const eventRows = events.map((e) => ({
     session: code, seconds_from_start: t0 ? sec(e.t - t0) : '', type: e.type,
     player: e.pid ? as(e.pid) : '', group: e.gid || '', round: e.r != null ? e.r + 1 : '',
-    depth: e.depth || '', seconds: sec(e.ms), chars: e.chars ?? '', by_chooser: e.byChooser ?? '',
+    seconds: sec(e.ms), strokes: e.strokes ?? '', ink: e.ink ?? '',
   }))
 
   return { players: playerRows, rounds, answers, survey, events: eventRows }
@@ -96,6 +93,6 @@ export async function exportSession(code) {
   const date = new Date(room.meta?.createdAt || Date.now()).toISOString().slice(0, 10)
   Object.entries(buildTables(code, room)).forEach(([name, rows], i) => {
     if (!rows.length) return
-    setTimeout(() => download(`samepage_${date}_${code}_${name}.csv`, csv(rows)), i * 300)
+    setTimeout(() => download(`squiggle_${date}_${code}_${name}.csv`, csv(rows)), i * 300)
   })
 }

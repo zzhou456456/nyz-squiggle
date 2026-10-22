@@ -4,6 +4,7 @@ import { newRoomCode } from './game'
 import Host from './Host'
 import Player from './Player'
 import HowToPlay from './HowToPlay'
+import { Ghost, WobbleDefs } from './doodles'
 
 function readParams() {
   const p = new URLSearchParams(window.location.search)
@@ -27,6 +28,7 @@ export default function App() {
 
   return (
     <>
+      <WobbleDefs />
       {isLocal && (
         <div className="banner">Local demo mode: works across tabs of this browser only.</div>
       )}
@@ -53,7 +55,7 @@ function Landing({ onJoin, onHost }) {
     let c
     do { c = newRoomCode() } while (await dbGet(`rooms/${c}/meta`))
     await dbSet(`rooms/${c}/meta`, {
-      createdAt: Date.now(), status: 'lobby', groupSize: 4, rounds: 5,
+      createdAt: Date.now(), status: 'lobby', groupSize: 3, rounds: 3,
     })
     await logEvent(c, 'room_created')
     onHost(c)
@@ -61,8 +63,9 @@ function Landing({ onJoin, onHost }) {
 
   return (
     <main className="screen center">
-      <h1 className="logo">SamePage</h1>
-      <p className="tagline">An icebreaker you play on your phone: answer the same prompt as your group and try to <strong>match</strong> someone.</p>
+      <Ghost size={96} className="float" />
+      <h1 className="logo">Squiggle</h1>
+      <p className="tagline">Draw a monster together, one secret piece each.</p>
       <form className="card stack" onSubmit={join}>
         <label htmlFor="code">Room code</label>
         <input

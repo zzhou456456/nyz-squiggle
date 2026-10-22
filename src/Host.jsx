@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import QRCode from 'qrcode'
 import { dbListen, dbUpdate, logEvent } from './db'
 import { joinUrl, makeGroups, roundState } from './game'
+import { Critter } from './doodles'
 import { exportSession } from './export'
 import HowToPlay from './HowToPlay'
 
@@ -47,7 +48,7 @@ export default function Host({ code }) {
   }
 
   async function end() {
-    if (!window.confirm('End the game for everyone? Players will see their group roster and a short survey.')) return
+    if (!window.confirm('End the game for everyone? Players will see their monsters and a short survey.')) return
     await dbUpdate(`rooms/${code}/meta`, { status: 'ended', endedAt: Date.now() })
     await logEvent(code, 'session_end')
   }
@@ -64,7 +65,7 @@ export default function Host({ code }) {
 
       {meta.status === 'lobby' && (
         <section className="stack">
-          <h2>{playerCount === 1 ? '1 person is in' : `${playerCount} people are in`}</h2>
+          <h2 className="hand">{playerCount === 1 ? '1 person is in' : `${playerCount} people are in`}</h2>
           <div className="dots" aria-hidden="true">
             {Array.from({ length: playerCount }, (_, i) => <span key={i} className="dot" />)}
           </div>
@@ -72,12 +73,12 @@ export default function Host({ code }) {
           <div className="row">
             <label>Group size
               <select value={meta.groupSize} onChange={(e) => setting('groupSize', Number(e.target.value))}>
-                {[3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+                {[2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
             </label>
-            <label>Rounds
+            <label>Monsters
               <select value={meta.rounds} onChange={(e) => setting('rounds', Number(e.target.value))}>
-                {[3, 4, 5, 6, 8].map((n) => <option key={n} value={n}>{n}</option>)}
+                {[2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
             </label>
             <button className="primary" disabled={playerCount < 2} onClick={start}>Start</button>
@@ -87,8 +88,8 @@ export default function Host({ code }) {
 
       {meta.status === 'playing' && (
         <section className="stack">
-          <h2>Groups are playing</h2>
-          <p className="muted">Late? Join with the code. You'll be added to a group at its next round.</p>
+          <h2 className="hand">Groups are drawing</h2>
+          <p className="muted">Late? Join with the code. You'll be added to a group at its next monster.</p>
           <div className="group-grid">
             {Object.entries(groups).sort().map(([gid, g]) => (
               <GroupCard key={gid} gid={gid} group={g} rounds={meta.rounds} />
@@ -102,8 +103,9 @@ export default function Host({ code }) {
 
       {meta.status === 'ended' && (
         <section className="stack">
-          <h2>Thanks for playing!</h2>
-          <p className="muted">Check your phone for your group roster and a 30-second survey.</p>
+          <h2 className="hand">Thanks for playing!</h2>
+          <Critter size={110} color="#e8432e" />
+          <p className="muted">Check your phone: your monsters, who you made them with, and a 30-second survey.</p>
           <p>{Object.keys(survey).length} of {playerCount} surveys in.</p>
         </section>
       )}
@@ -122,15 +124,15 @@ function GroupCard({ gid, group, rounds }) {
   if (r >= rounds) status = 'Finished'
   else {
     const s = roundState(group.rounds?.[r])
-    status = s.phase === 'picking' ? 'Picking a prompt'
-      : s.phase === 'answering' ? `${s.answered.length} of ${s.expected.length} answered`
-        : 'Comparing answers'
+    status = s.phase === 'starting' ? 'Getting ready'
+      : s.phase === 'drawing' ? `Drawing · ${s.answered.length} of ${s.expected.length} done`
+        : 'Looking at their monster 👀'
   }
   return (
     <div className="card group-card">
       <h3>Group {gid.slice(1)}</h3>
       <p className="muted small">{size} players</p>
-      <p>Round {Math.min(r + 1, rounds)} of {rounds}</p>
+      <p>Monster {Math.min(r + 1, rounds)} of {rounds}</p>
       <p className="status">{status}</p>
     </div>
   )
