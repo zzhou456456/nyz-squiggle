@@ -88,3 +88,25 @@ form.card { width: 100%; text-align: left; }
 .group-card { display: grid; gap: 6px; }
 .status { font-weight: 700; }
 .host-foot { border-top: 1px solid var(--line); padding-top: 12px; }
+
+/* how to play */
+.tagline { font-size: 1.05rem; max-width: 30ch; }
+.howto { display: grid; gap: 14px; width: 100%; text-align: left; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.steps li { display: flex; gap: 10px; align-items: center; }
+.num {
+  flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: var(--accent-ink);
+  display: grid; place-items: center; font-weight: 700; font-size: 0.85rem;
+}
+.example { background: var(--card); border: 1px dashed var(--line); border-radius: 16px; padding: 14px; display: grid; gap: 8px; }
+.example-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 700; }
+.example-prompt { display: flex; gap: 8px; align-items: center; font-weight: 700; }
+.example-answers { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.example-answers li { border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; display: flex; gap: 6px; font-size: 0.92rem; }
+.example-answers li.hit { background: var(--match); border-color: var(--match-line); }
+.example-result { font-weight: 700; color: #2d7a48; }
+.big-howto { font-size: 1.2rem; }
+.big-howto .steps { grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.big-howto .steps li { align-items: flex-start; }
+.big-howto .num { width: 34px; height: 34px; font-size: 1rem; }
+@media (max-width: 700px) { .big-howto .steps { grid-template-columns: 1fr; } }

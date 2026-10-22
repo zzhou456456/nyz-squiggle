@@ -3,6 +3,7 @@ import { dbGet, dbSet, isLocal, logEvent } from './db'
 import { newRoomCode } from './game'
 import Host from './Host'
 import Player from './Player'
+import HowToPlay from './HowToPlay'
 
 function readParams() {
   const p = new URLSearchParams(window.location.search)
@@ -61,7 +62,7 @@ function Landing({ onJoin, onHost }) {
   return (
     <main className="screen center">
       <h1 className="logo">SamePage</h1>
-      <p className="muted">A quick group game for the first meeting.</p>
+      <p className="tagline">An icebreaker you play on your phone: answer the same prompt as your group and try to <strong>match</strong> someone.</p>
       <form className="card stack" onSubmit={join}>
         <label htmlFor="code">Room code</label>
         <input
@@ -75,6 +76,7 @@ function Landing({ onJoin, onHost }) {
       <button className="link" onClick={host} disabled={busy}>
         {busy ? 'Creating…' : 'Host a session on this screen'}
       </button>
+      <HowToPlay />
     </main>
   )
 }

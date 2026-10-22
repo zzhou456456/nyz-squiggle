@@ -3,6 +3,7 @@ import QRCode from 'qrcode'
 import { dbListen, dbUpdate, logEvent } from './db'
 import { joinUrl, makeGroups, roundState } from './game'
 import { exportSession } from './export'
+import HowToPlay from './HowToPlay'
 
 // The shared screen. It carries the code, the rules and progress, never a name or an answer.
 export default function Host({ code }) {
@@ -67,15 +68,7 @@ export default function Host({ code }) {
           <div className="dots" aria-hidden="true">
             {Array.from({ length: playerCount }, (_, i) => <span key={i} className="dot" />)}
           </div>
-          <div className="rules card">
-            <h3>How it works</h3>
-            <ol>
-              <li>You'll be put in a small group. Everyone plays on their own phone at the same time.</li>
-              <li>Each round, one person picks a prompt. Everyone types an answer privately.</li>
-              <li>The group's goal is to <strong>write the same answer as someone else</strong>.</li>
-              <li>Take your time. There is no timer, and you can always pass.</li>
-            </ol>
-          </div>
+          <HowToPlay big />
           <div className="row">
             <label>Group size
               <select value={meta.groupSize} onChange={(e) => setting('groupSize', Number(e.target.value))}>

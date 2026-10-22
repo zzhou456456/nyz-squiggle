@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { dbGet, dbListen, dbSet, dbTransaction, dbUpdate, logEvent } from './db'
 import { chooserFor, matchBuckets, newId, orderedMembers, roundState } from './game'
 import { DEPTHS, promptOptions } from './prompts'
+import HowToPlay from './HowToPlay'
 
 const pidKey = (code) => `samepage:${code}`
 
@@ -60,11 +61,7 @@ export default function Player({ code, onLeave }) {
         <p className="muted small">Room {code}</p>
         <h2>You're in, {me.name}!</h2>
         <p className="muted">{n === 1 ? 'Waiting for others to join…' : `${n} people here. Waiting for the host to start.`}</p>
-        <div className="card rules">
-          <p>You'll play in a small group. Each round, everyone types an answer to the same prompt.</p>
-          <p><strong>Goal: write the same answer as someone else in your group.</strong></p>
-          <p className="muted small">No timer. You can always pass.</p>
-        </div>
+        <HowToPlay />
       </main>
     )
   }
