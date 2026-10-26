@@ -3,9 +3,18 @@
 import { dbGet } from './db'
 import { inkLength, partName, roundState, themeFor } from './game'
 
-function csv(rows) {
-  if (!rows.length) return ''
-  const cols = Object.keys(rows[0])
+const HEADERS = {
+  players: ['session', 'player', 'group', 'late_join', 'drawings', 'skips', 'total_ink', 'viewed_roster', 'did_survey'],
+  rounds: ['session', 'group', 'round', 'theme', 'group_size', 'answered', 'skips', 'reveal', 'seconds_to_last_drawing', 'credits_flipped', 'ready_to_move_on', 'players_using_stamps'],
+  answers: ['session', 'group', 'round', 'part', 'player', 'skipped', 'strokes', 'ink_length', 'colors_used', 'used_stamps', 'seconds_to_submit'],
+  survey: ['session', 'player', 'group', 'group_size', 'comfort_1to5', 'play_again_1to5', 'vs_previous_icebreakers', 'english_first_language', 'comment'],
+  votes: ['session', 'player', 'voted_group', 'voted_monster', 'own_group'],
+  events: ['session', 'seconds_from_start', 'type', 'player', 'group', 'round', 'seconds', 'strokes', 'ink'],
+}
+
+function csv(name, rows) {
+  const cols = rows.length ? Object.keys(rows[0]) : (HEADERS[name] || [])
+  if (!cols.length) return ''
   const cell = (v) => {
     const s = v === null || v === undefined ? '' : String(v)
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
@@ -101,7 +110,6 @@ export async function exportSession(code) {
   if (!room) return
   const date = new Date(room.meta?.createdAt || Date.now()).toISOString().slice(0, 10)
   Object.entries(buildTables(code, room)).forEach(([name, rows], i) => {
-    if (!rows.length) return
-    setTimeout(() => download(`squiggle_${date}_${code}_${name}.csv`, csv(rows)), i * 300)
+    setTimeout(() => download(`squiggle_${date}_${code}_${name}.csv`, csv(name, rows)), i * 350)
   })
 }

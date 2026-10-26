@@ -32,8 +32,10 @@ export default function Host({ code }) {
     && Object.values(groups).every((g) => (g.round || 0) >= meta.rounds)
   useEffect(() => {
     if (!allDone) return
-    dbTransaction(`rooms/${code}/meta/status`, (cur) => (cur === 'playing' ? 'parade' : undefined))
-      .then((ok) => ok && logEvent(code, 'parade_start'))
+    dbTransaction(`rooms/${code}/meta/status`, (cur) => {
+      if (cur === null) return cur
+      return cur === 'playing' ? 'parade' : undefined
+    }).then((ok) => ok && logEvent(code, 'parade_start'))
   }, [allDone, code])
 
   if (meta === undefined) return <main className="screen center"><p className="muted">Loading…</p></main>

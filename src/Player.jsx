@@ -94,14 +94,16 @@ export default function Player({ code, onLeave }) {
 async function addToSmallestGroup(code, pid) {
   let chosen = null
   const ok = await dbTransaction(`rooms/${code}/groups`, (groups) => {
-    const all = groups || {}
-    const sizes = Object.entries(all).map(([gid, g]) => [gid, Object.keys(g.members || {}).length])
-    if (sizes.some(([gid]) => all[gid].members?.[pid])) return undefined
+    if (!groups) return groups
+    const sizes = Object.entries(groups).map(([gid, g]) => [gid, Object.keys(g.members || {}).length])
+    if (sizes.some(([gid]) => groups[gid].members?.[pid])) return undefined
     sizes.sort((a, b) => a[1] - b[1])
     chosen = sizes[0]?.[0] || 'g1'
-    const g = all[chosen] || { round: 0, members: {} }
-    g.members = { ...(g.members || {}), [pid]: Date.now() }
-    return { ...all, [chosen]: g }
+    const g = groups[chosen] || { round: 0, members: {} }
+    return {
+      ...groups,
+      [chosen]: { ...g, members: { ...(g.members || {}), [pid]: Date.now() } },
+    }
   })
   if (ok && chosen) {
     await dbUpdate(`rooms/${code}/players/${pid}`, { group: chosen })
@@ -249,8 +251,10 @@ function Reveal({ code, base, gid, r, round, players, pid, last }) {
   // Move on once a majority is ready, so one quick tap can't cut off everyone else's laugh.
   useEffect(() => {
     if (ready.length < need) return
-    dbTransaction(`${base}/round`, (cur) => ((cur || 0) === r ? r + 1 : undefined))
-      .then((ok) => ok && logEvent(code, 'next_round', { gid, r, ready: ready.length }))
+    dbTransaction(`${base}/round`, (cur) => {
+      if (cur === null && r > 0) return cur
+      return (cur || 0) === r ? r + 1 : undefined
+    }).then((ok) => ok && logEvent(code, 'next_round', { gid, r, ready: ready.length }))
   }, [ready.length, need, base, r, code, gid])
 
   async function flip(slot) {
