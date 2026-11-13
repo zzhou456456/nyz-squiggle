@@ -55,7 +55,14 @@ function Landing({ onJoin, onHost }) {
     let c
     do { c = newRoomCode() } while (await dbGet(`rooms/${c}/meta`))
     await dbSet(`rooms/${c}/meta`, {
-      createdAt: Date.now(), status: 'lobby', groupSize: 3, rounds: 3,
+      createdAt: Date.now(),
+      status: 'lobby',
+      mode: 'squiggle',
+      groupSize: 3,
+      rounds: 3,
+      bingoBoxes: 9,
+      bingoTarget: 1,
+      maxWinners: 3,
     })
     await logEvent(c, 'room_created')
     onHost(c)
@@ -65,7 +72,7 @@ function Landing({ onJoin, onHost }) {
     <main className="screen center">
       <Ghost size={96} className="float" />
       <h1 className="logo">Squiggle</h1>
-      <p className="tagline">Draw a monster together, one secret piece each.</p>
+      <p className="tagline">Draw monsters or play Social Bingo together.</p>
       <form className="card stack" onSubmit={join}>
         <label htmlFor="code">Room code</label>
         <input

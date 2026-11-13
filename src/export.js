@@ -4,12 +4,13 @@ import { dbGet } from './db'
 import { inkLength, partName, roundState, themeFor } from './game'
 
 const HEADERS = {
-  players: ['session', 'player', 'group', 'late_join', 'drawings', 'skips', 'total_ink', 'viewed_roster', 'did_survey'],
+  players: ['session', 'mode', 'player', 'group', 'late_join', 'drawings', 'skips', 'total_ink', 'bingo_squares_claimed', 'bingos_achieved', 'viewed_roster', 'did_survey'],
   rounds: ['session', 'group', 'round', 'theme', 'group_size', 'answered', 'skips', 'reveal', 'seconds_to_last_drawing', 'credits_flipped', 'ready_to_move_on', 'players_using_stamps'],
   answers: ['session', 'group', 'round', 'part', 'player', 'skipped', 'strokes', 'ink_length', 'colors_used', 'used_stamps', 'seconds_to_submit'],
-  survey: ['session', 'player', 'group', 'group_size', 'comfort_1to5', 'play_again_1to5', 'vs_previous_icebreakers', 'english_first_language', 'comment'],
+  bingo: ['session', 'player', 'facts_submitted', 'box_count', 'target_bingos', 'claims_succeeded', 'claims_failed', 'bingos_achieved', 'is_winner', 'seconds_to_win'],
+  survey: ['session', 'mode', 'player', 'group', 'group_size', 'comfort_1to5', 'play_again_1to5', 'vs_previous_icebreakers', 'english_first_language', 'comment'],
   votes: ['session', 'player', 'voted_group', 'voted_monster', 'own_group'],
-  events: ['session', 'seconds_from_start', 'type', 'player', 'group', 'round', 'seconds', 'strokes', 'ink'],
+  events: ['session', 'mode', 'seconds_from_start', 'type', 'player', 'group', 'round', 'seconds', 'strokes', 'ink'],
 }
 
 function csv(name, rows) {
@@ -33,6 +34,7 @@ function download(name, text) {
 
 export function buildTables(code, room) {
   const meta = room.meta || {}
+  const mode = meta.mode || 'squiggle'
   const t0 = meta.startedAt || meta.createdAt
   const players = Object.entries(room.players || {}).sort((a, b) => a[1].joinedAt - b[1].joinedAt)
   const alias = Object.fromEntries(players.map(([pid], i) => [pid, `P${i + 1}`]))
@@ -72,27 +74,50 @@ export function buildTables(code, room) {
     })
   })
 
+  const bingoData = room.bingo || {}
+  const bingoRows = players.map(([pid]) => {
+    const b = bingoData.boards?.[pid] || {}
+    const w = bingoData.winners?.[pid]
+    const claimsCount = Object.keys(b.claims || {}).length
+    const failCount = events.filter((e) => e.type === 'bingo_claim_fail' && e.pid === pid).length
+    return {
+      session: code,
+      player: as(pid),
+      facts_submitted: (bingoData.facts?.[pid] || []).length,
+      box_count: meta.bingoBoxes || 9,
+      target_bingos: meta.bingoTarget || 1,
+      claims_succeeded: claimsCount,
+      claims_failed: failCount,
+      bingos_achieved: b.bingos || 0,
+      is_winner: !!w,
+      seconds_to_win: w && t0 ? sec(w.at - t0) : '',
+    }
+  })
+
   const playerRows = players.map(([pid, p]) => {
     const mine = answers.filter((a) => a.player === as(pid))
+    const b = bingoData.boards?.[pid] || {}
     return {
-      session: code, player: as(pid), group: p.group || '',
+      session: code, mode, player: as(pid), group: p.group || '',
       late_join: !!t0 && p.joinedAt > t0,
       drawings: mine.filter((a) => !a.skipped).length,
       skips: mine.filter((a) => a.skipped).length,
       total_ink: mine.reduce((t, a) => t + a.ink_length, 0),
+      bingo_squares_claimed: Object.keys(b.claims || {}).length,
+      bingos_achieved: b.bingos || 0,
       viewed_roster: events.some((e) => e.type === 'roster_view' && e.pid === pid),
       did_survey: !!room.survey?.[pid],
     }
   })
 
   const survey = Object.entries(room.survey || {}).map(([pid, s]) => ({
-    session: code, player: as(pid), group: s.gid, group_size: s.groupSize,
+    session: code, mode, player: as(pid), group: s.gid, group_size: s.groupSize,
     comfort_1to5: s.comfort, play_again_1to5: s.again, vs_previous_icebreakers: s.vsBefore,
     english_first_language: s.l1, comment: s.comment,
   }))
 
   const eventRows = events.map((e) => ({
-    session: code, seconds_from_start: t0 ? sec(e.t - t0) : '', type: e.type,
+    session: code, mode, seconds_from_start: t0 ? sec(e.t - t0) : '', type: e.type,
     player: e.pid ? as(e.pid) : '', group: e.gid || '', round: e.r != null ? e.r + 1 : '',
     seconds: sec(e.ms), strokes: e.strokes ?? '', ink: e.ink ?? '',
   }))
@@ -102,7 +127,7 @@ export function buildTables(code, room) {
     return { session: code, player: as(pid), voted_group: g, voted_monster: Number(r) + 1, own_group: room.players?.[pid]?.group === g }
   })
 
-  return { players: playerRows, rounds, answers, survey, votes, events: eventRows }
+  return { players: playerRows, rounds, answers, bingo: bingoRows, survey, votes, events: eventRows }
 }
 
 export async function exportSession(code) {

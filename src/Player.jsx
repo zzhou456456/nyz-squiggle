@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { dbGet, dbListen, dbSet, dbTransaction, dbUpdate, logEvent } from './db'
 import {
-  assignSlots, hasDrawing, inkLength, newId, orderedMembers, partName, roundState, seamsFor, themeFor,
+  assignSlots, countBingos, generateBingoBoard, hasDrawing, inkLength, newId,
+  orderedMembers, partName, roundState, seamsFor, themeFor, verifyBingoClaim,
 } from './game'
 import { Critter, Monster, PartDiagram } from './doodles'
 import DrawPad from './DrawPad'
@@ -14,23 +15,36 @@ export default function Player({ code, onLeave }) {
   const [meta, setMeta] = useState(undefined)
   const [players, setPlayers] = useState({})
   const [groups, setGroups] = useState({})
+  const [bingo, setBingo] = useState({})
 
   useEffect(() => {
     const offs = [
       dbListen(`rooms/${code}/meta`, setMeta),
       dbListen(`rooms/${code}/players`, (v) => setPlayers(v || {})),
       dbListen(`rooms/${code}/groups`, (v) => setGroups(v || {})),
+      dbListen(`rooms/${code}/bingo`, (v) => setBingo(v || {})),
     ]
     return () => offs.forEach((off) => off())
   }, [code])
 
   const me = pid ? players[pid] : null
+  const mode = meta?.mode || 'squiggle'
 
-  // Anyone who arrives after the start (or slipped in during it) goes to the smallest group.
+  // Squiggle late-joiner: anyone who arrives after start goes to the smallest group.
   useEffect(() => {
-    if (!me || me.group || meta?.status !== 'playing') return
+    if (mode !== 'squiggle' || !me || me.group || meta?.status !== 'playing') return
     addToSmallestGroup(code, pid)
-  }, [me, meta?.status, code, pid])
+  }, [mode, me, meta?.status, code, pid])
+
+  // Bingo late-joiner: generate a board automatically if game is already playing and facts are submitted.
+  useEffect(() => {
+    if (mode !== 'bingo' || !me || meta?.status !== 'playing') return
+    if (!bingo?.facts?.[pid] || bingo?.boards?.[pid]) return
+    const boxCount = Number(meta.bingoBoxes) || 9
+    const cells = generateBingoBoard(pid, players, bingo.facts, boxCount)
+    dbSet(`rooms/${code}/bingo/boards/${pid}`, { cells, claims: {}, bingos: 0 })
+    dbUpdate(`rooms/${code}/players/${pid}`, { group: 'bingo' })
+  }, [mode, me, meta?.status, meta?.bingoBoxes, bingo?.facts, bingo?.boards, players, code, pid])
 
   if (meta === undefined) return <main className="screen center"><p className="muted">Loading…</p></main>
   if (meta === null) {
@@ -43,21 +57,107 @@ export default function Player({ code, onLeave }) {
     )
   }
 
+  // Screen 1: Nickname Entry
   if (!pid || !me) {
     if (meta.status === 'ended') {
-      return <main className="screen center"><p>This game has already ended.</p></main>
+      return (
+        <main className="screen center stack">
+          <p>This game has already ended.</p>
+          <button onClick={onLeave}>Join another room</button>
+        </main>
+      )
     }
     return (
-      <NameEntry onJoin={async (name) => {
-        const id = newId()
-        await dbSet(`rooms/${code}/players/${id}`, { name, joinedAt: Date.now() })
-        await logEvent(code, 'join', { pid: id, late: meta.status === 'playing' })
-        sessionStorage.setItem(pidKey(code), id)
-        setPid(id)
-      }} />
+      <NameEntry
+        mode={mode}
+        existingNames={Object.values(players).map((p) => p.name)}
+        onJoin={async (name) => {
+          const id = newId()
+          await dbSet(`rooms/${code}/players/${id}`, { name, joinedAt: Date.now() })
+          await logEvent(code, 'join', { pid: id, mode, late: meta.status === 'playing' })
+          sessionStorage.setItem(pidKey(code), id)
+          setPid(id)
+        }}
+      />
     )
   }
 
+  // ---------- SOCIAL BINGO FLOW ----------
+  if (mode === 'bingo') {
+    const myFacts = bingo?.facts?.[pid]
+    const myBoard = bingo?.boards?.[pid]
+
+    if (meta.status === 'ended') {
+      return <BingoFinale code={code} pid={pid} myBoard={myBoard} players={players} onLeave={onLeave} />
+    }
+
+    if (meta.status === 'parade') {
+      const winners = Object.entries(bingo?.winners || {})
+        .sort((a, b) => a[1].at - b[1].at)
+        .map(([, w]) => w)
+      return (
+        <main className="screen stack center">
+          <h2 className="hand big-title">Game Over</h2>
+          <div className="card stack winner-board">
+            <h3 className="hand winner-title">Winner</h3>
+            {winners.length === 0 ? (
+              <p className="muted">No winners yet.</p>
+            ) : (
+              <ol className="winner-list">
+                {winners.map((w, i) => (
+                  <li key={i} className="winner-slot">
+                    <span className="winner-rank">#{i + 1}</span>
+                    <strong>{w.name}</strong>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+          <p className="muted small">Waiting for host to open the post-game survey…</p>
+        </main>
+      )
+    }
+
+    // Screen 2: Tell us three fun facts about you
+    if (!myFacts) {
+      return (
+        <BingoFactsEntry
+          onSubmit={async (facts) => {
+            await dbSet(`rooms/${code}/bingo/facts/${pid}`, facts)
+            await logEvent(code, 'bingo_facts_submit', { pid, count: facts.length })
+          }}
+        />
+      )
+    }
+
+    // Screen 3: Loading / generating a bingo for you...
+    if (meta.status === 'lobby' || !myBoard) {
+      return (
+        <main className="screen center stack">
+          <div className="spinner" aria-hidden="true" />
+          <h2 className="hand big-title">loading</h2>
+          <p className="hand big">generating a bingo for you...</p>
+          <p className="muted small">Waiting for everyone to finish entering their 3 fun facts</p>
+        </main>
+      )
+    }
+
+    // Screens 4, 5, and 6: Interactive Bingo Board + Claim Modal + Congrats Screen
+    return (
+      <BingoPlay
+        code={code}
+        pid={pid}
+        me={me}
+        meta={meta}
+        players={players}
+        factsByPid={bingo?.facts || {}}
+        board={myBoard}
+        winners={bingo?.winners || {}}
+      />
+    )
+  }
+
+  // ---------- SQUIGGLE FLOW ----------
   if (meta.status === 'lobby' || !me.group || !groups[me.group]) {
     const n = Object.keys(players).length
     return (
@@ -66,7 +166,7 @@ export default function Player({ code, onLeave }) {
         <Critter />
         <h2 className="hand">You're in, {me.name}!</h2>
         <p className="muted">{n === 1 ? 'Waiting for others…' : `${n} people here · waiting for the host`}</p>
-        <HowToPlay />
+        <HowToPlay mode="squiggle" />
       </main>
     )
   }
@@ -74,7 +174,7 @@ export default function Player({ code, onLeave }) {
   const gid = me.group
   const group = groups[gid]
   if (meta.status === 'ended') {
-    return <Finale code={code} pid={pid} gid={gid} group={group} players={players} />
+    return <Finale code={code} pid={pid} gid={gid} group={group} players={players} onLeave={onLeave} />
   }
   if (meta.status === 'parade') {
     return <Vote code={code} pid={pid} gid={gid} groups={groups} />
@@ -111,24 +211,333 @@ async function addToSmallestGroup(code, pid) {
   }
 }
 
-function NameEntry({ onJoin }) {
+function NameEntry({ mode, existingNames = [], onJoin }) {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+
+  async function handleJoin(e) {
+    e.preventDefault()
+    const trimmed = name.trim().slice(0, 20)
+    if (!trimmed) return
+    const taken = existingNames.some((n) => n?.trim().toLowerCase() === trimmed.toLowerCase())
+    if (taken) {
+      setErr(`"${trimmed}" is already in the room! Add a last initial (e.g., ${trimmed} B).`)
+      return
+    }
+    setBusy(true)
+    await onJoin(trimmed)
+  }
+
+  if (mode === 'bingo') {
+    return (
+      <main className="screen center stack">
+        <h1 className="logo">Social<br />Bingo</h1>
+        <form className="card stack" onSubmit={handleJoin}>
+          <div className="inline-input">
+            <input
+              id="name"
+              value={name}
+              maxLength={20}
+              autoComplete="given-name"
+              placeholder="your nickname"
+              onChange={(e) => { setName(e.target.value); setErr('') }}
+            />
+            <button type="submit" className="primary arrow-submit" disabled={busy || !name.trim()} aria-label="Move on">
+              →
+            </button>
+          </div>
+          {err && <p className="error small">{err}</p>}
+        </form>
+      </main>
+    )
+  }
+
   return (
     <main className="screen center">
       <h1 className="logo">Squiggle</h1>
-      <form className="card stack" onSubmit={async (e) => {
-        e.preventDefault()
-        if (!name.trim()) return
-        setBusy(true)
-        await onJoin(name.trim().slice(0, 20))
-      }}>
+      <form className="card stack" onSubmit={handleJoin}>
         <label htmlFor="name">Your name</label>
         <input id="name" value={name} maxLength={20} autoComplete="given-name"
-          placeholder="First name or nickname" onChange={(e) => setName(e.target.value)} />
+          placeholder="First name or nickname" onChange={(e) => { setName(e.target.value); setErr('') }} />
+        {err && <p className="error small">{err}</p>}
         <p className="muted small">Only your group sees it. It's never saved with the study data.</p>
         <button className="primary" disabled={busy || !name.trim()}>Join →</button>
       </form>
+    </main>
+  )
+}
+
+// Screen 2: Tell us three fun facts about you (requires 3 non-empty, distinct facts)
+function BingoFactsEntry({ onSubmit }) {
+  const [f1, setF1] = useState('')
+  const [f2, setF2] = useState('')
+  const [f3, setF3] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const c1 = f1.trim()
+  const c2 = f2.trim()
+  const c3 = f3.trim()
+  const allFilled = Boolean(c1 && c2 && c3)
+  const uniqueCount = new Set([c1.toLowerCase(), c2.toLowerCase(), c3.toLowerCase()].filter(Boolean)).size
+  const hasDuplicates = allFilled && uniqueCount < 3
+  const ready = allFilled && !hasDuplicates
+
+  async function handleSubmit(e) {
+    e.preventDefault()
+    if (!ready) return
+    setBusy(true)
+    await onSubmit([c1, c2, c3])
+  }
+
+  return (
+    <main className="screen stack">
+      <h2 className="hand big-title">Tell us three fun facts about you</h2>
+      <form className="card stack" onSubmit={handleSubmit}>
+        <input
+          value={f1}
+          maxLength={60}
+          placeholder="Fun fact 1"
+          onChange={(e) => setF1(e.target.value)}
+        />
+        <input
+          value={f2}
+          maxLength={60}
+          placeholder="Fun fact 2"
+          onChange={(e) => setF2(e.target.value)}
+        />
+        <input
+          value={f3}
+          maxLength={60}
+          placeholder="Fun fact 3"
+          onChange={(e) => setF3(e.target.value)}
+        />
+        {hasDuplicates && (
+          <p className="error small center-text">Please enter three different fun facts!</p>
+        )}
+        <button className="primary" disabled={busy || !ready}>
+          {busy ? 'Saving…' : 'Submit facts →'}
+        </button>
+      </form>
+    </main>
+  )
+}
+
+// Screens 4, 5, and 6: Bingo Grid, Claim/Unclaim Modal, and Congrats Overlay
+function BingoPlay({ code, pid, me, meta, players, factsByPid, board, winners }) {
+  const [selectedIdx, setSelectedIdx] = useState(null)
+  const [typedName, setTypedName] = useState('')
+  const [error, setError] = useState('')
+  const [congratsCount, setCongratsCount] = useState(null)
+
+  const cells = board.cells || []
+  const claims = board.claims || {}
+  const boxCount = cells.length || 9
+  const dim = Math.max(1, Math.round(Math.sqrt(boxCount)))
+  const targetBingos = Number(meta.bingoTarget) || 1
+  const currentBingos = board.bingos || 0
+
+  async function handleClaim(e) {
+    e.preventDefault()
+    if (selectedIdx === null) return
+    const cell = cells[selectedIdx]
+    const check = verifyBingoClaim(cell, typedName, players, pid, factsByPid)
+
+    if (!check.ok) {
+      setError(check.reason)
+      await logEvent(code, 'bingo_claim_fail', { pid, idx: selectedIdx })
+      return
+    }
+
+    const nextClaims = {
+      ...claims,
+      [selectedIdx]: {
+        byName: check.matchedName,
+        matchedPid: check.matchedPid,
+        at: Date.now(),
+      },
+    }
+    const nextBingos = countBingos(nextClaims, boxCount)
+
+    await dbUpdate(`rooms/${code}/bingo/boards/${pid}`, {
+      claims: nextClaims,
+      bingos: nextBingos,
+    })
+    await logEvent(code, 'bingo_claim_success', {
+      pid,
+      idx: selectedIdx,
+      bingos: nextBingos,
+    })
+
+    // If the player just made a new bingo, celebrate with Screen 6!
+    if (nextBingos > currentBingos) {
+      setCongratsCount(nextBingos)
+      await logEvent(code, 'bingo_line_made', { pid, bingos: nextBingos })
+    }
+
+    // If they reached the moderator's target bingos, record them on the Winner board
+    if (nextBingos >= targetBingos && !winners[pid]) {
+      await dbSet(`rooms/${code}/bingo/winners/${pid}`, {
+        name: me.name,
+        bingos: nextBingos,
+        at: Date.now(),
+      })
+    }
+
+    setSelectedIdx(null)
+    setTypedName('')
+    setError('')
+  }
+
+  async function handleUnclaim() {
+    if (selectedIdx === null || !claims[selectedIdx]) return
+    const nextClaims = { ...claims }
+    delete nextClaims[selectedIdx]
+    const nextBingos = countBingos(nextClaims, boxCount)
+
+    await dbUpdate(`rooms/${code}/bingo/boards/${pid}`, {
+      claims: nextClaims,
+      bingos: nextBingos,
+    })
+    await logEvent(code, 'bingo_unclaim', {
+      pid,
+      idx: selectedIdx,
+      bingos: nextBingos,
+    })
+
+    // If unclaiming dropped them below the target bingo threshold, remove from winners list
+    if (nextBingos < targetBingos && winners[pid]) {
+      await dbSet(`rooms/${code}/bingo/winners/${pid}`, null)
+    } else if (winners[pid]) {
+      await dbUpdate(`rooms/${code}/bingo/winners/${pid}`, { bingos: nextBingos })
+    }
+
+    setSelectedIdx(null)
+    setTypedName('')
+    setError('')
+  }
+
+  // Screen 6: If bingo celebration view
+  if (congratsCount !== null) {
+    return (
+      <main className="screen center stack">
+        <Critter size={96} color="#f2b705" />
+        <h2 className="hand big-title">Congratz!</h2>
+        <p className="hand big">You just made {congratsCount} bingo{congratsCount > 1 ? 's' : ''}!</p>
+        <button className="primary" onClick={() => setCongratsCount(null)}>
+          Back to board →
+        </button>
+      </main>
+    )
+  }
+
+  return (
+    <main className="screen stack">
+      <header className="round-head">
+        <span>Social Bingo ({me.name})</span>
+        <span className="theme">🎯 {currentBingos} / {targetBingos} Bingo</span>
+      </header>
+      <p className="muted small center-text">Tap a box when you find the person who wrote it!</p>
+
+      {/* Screen 4: N x N Bingo Grid */}
+      <div
+        className="bingo-grid"
+        style={{ gridTemplateColumns: `repeat(${dim}, minmax(0, 1fr))` }}
+      >
+        {cells.map((cell, idx) => {
+          const claimed = claims[idx]
+          return (
+            <button
+              key={idx}
+              type="button"
+              className={claimed ? 'bingo-cell claimed' : 'bingo-cell'}
+              onClick={() => {
+                setSelectedIdx(idx)
+                setTypedName(claimed?.byName || '')
+                setError('')
+              }}
+            >
+              <span className="bingo-fact">{cell.text}</span>
+              {claimed && <span className="bingo-stamp">✓ {claimed.byName}</span>}
+            </button>
+          )
+        })}
+      </div>
+
+      {/* Screen 5: Popup Modal when clicking a box */}
+      {selectedIdx !== null && (
+        <div className="modal-backdrop" onClick={() => setSelectedIdx(null)}>
+          <div className="card stack modal-card" onClick={(e) => e.stopPropagation()}>
+            <p className="hand big center-text">“{cells[selectedIdx]?.text}”</p>
+            <form className="stack" onSubmit={handleClaim}>
+              <label htmlFor="claim-name" className="muted small center-text">
+                Put in the person's nickname!
+              </label>
+              <input
+                id="claim-name"
+                value={typedName}
+                maxLength={20}
+                autoFocus
+                placeholder="Name"
+                onChange={(e) => { setTypedName(e.target.value); setError('') }}
+              />
+              {error && <p className="error small center-text">{error}</p>}
+              <div className="row">
+                <button type="button" onClick={() => setSelectedIdx(null)}>Cancel</button>
+                {claims[selectedIdx] && (
+                  <button type="button" onClick={handleUnclaim}>
+                    Unclaim square
+                  </button>
+                )}
+                <button type="submit" className="primary" disabled={!typedName.trim()}>
+                  {claims[selectedIdx] ? 'Update ✓' : 'Claim square ✓'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </main>
+  )
+}
+
+function BingoFinale({ code, pid, myBoard, players, onLeave }) {
+  const [done, setDone] = useState(null)
+  const logged = useRef(false)
+  const claims = Object.values(myBoard?.claims || {})
+  const metNames = Array.from(new Set(claims.map((c) => c.byName).filter(Boolean)))
+
+  useEffect(() => {
+    if (!logged.current) {
+      logged.current = true
+      logEvent(code, 'roster_view', { pid, gid: 'bingo' })
+    }
+    dbGet(`rooms/${code}/survey/${pid}`).then((s) => setDone(!!s))
+  }, [code, pid])
+
+  return (
+    <main className="screen stack">
+      <h2 className="hand big-title">Your Social Bingo</h2>
+      <div className="card stack">
+        <p className="hand big">You made {myBoard?.bingos || 0} Bingo{(myBoard?.bingos || 0) === 1 ? '' : 's'}!</p>
+        <p className="muted small">People you matched with:</p>
+        <ul className="chips">
+          {metNames.length ? metNames.map((n) => <li key={n} className="chip">{n}</li>) : <li className="muted small">No squares claimed</li>}
+        </ul>
+      </div>
+      {done === false && (
+        <Survey
+          code={code}
+          pid={pid}
+          gid="bingo"
+          groupSize={Object.keys(players || {}).length}
+          onDone={() => setDone(true)}
+        />
+      )}
+      {done && <p className="card center">Thanks! You can close this page.</p>}
+      <button type="button" className="link" onClick={onLeave}>
+        Leave room / Join another game
+      </button>
     </main>
   )
 }
@@ -342,7 +751,7 @@ function Vote({ code, pid, gid, groups }) {
   )
 }
 
-function Finale({ code, pid, gid, group, players }) {
+function Finale({ code, pid, gid, group, players, onLeave }) {
   const [done, setDone] = useState(null)
   const logged = useRef(false)
   useEffect(() => {
@@ -363,6 +772,9 @@ function Finale({ code, pid, gid, group, players }) {
       </div>
       {done === false && <Survey code={code} pid={pid} gid={gid} groupSize={orderedMembers(group).length} onDone={() => setDone(true)} />}
       {done && <p className="card center">Thanks! You can close this page.</p>}
+      <button type="button" className="link" onClick={onLeave}>
+        Leave room / Join another game
+      </button>
     </main>
   )
 }
