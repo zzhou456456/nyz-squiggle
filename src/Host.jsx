@@ -36,9 +36,11 @@ export default function Host({ code }) {
   const allFactsReady = playerCount > 0 && factsSubmittedCount >= playerCount
 
   // Default maxWinners to playerCount unless the moderator explicitly customized it
-  const effectiveMaxWinners = meta?.customMaxWinners
-    ? Number(meta.maxWinners || 1)
+  const displayMaxWinners = meta?.customMaxWinners
+    ? (meta.maxWinners ?? '')
     : Math.max(1, playerCount)
+  const effectiveMaxWinners = Math.max(1, Number(displayMaxWinners) || Math.max(1, playerCount))
+  const effectiveBingoTarget = Math.max(1, Number(meta?.bingoTarget) || 1)
 
   // Squiggle: When every group has finished its monsters, move to the parade automatically.
   const allDoneSquiggle = mode === 'squiggle' && meta?.status === 'playing'
@@ -58,7 +60,7 @@ export default function Host({ code }) {
   const winnerList = Object.entries(winnersObj)
     .sort((a, b) => a[1].at - b[1].at)
     .map(([pid, w]) => ({ pid, ...w }))
-  const targetWinners = Number(meta?.maxWinners || Math.max(1, playerCount))
+  const targetWinners = Math.max(1, Number(meta?.maxWinners) || Math.max(1, playerCount))
   const allDoneBingo = mode === 'bingo' && meta?.status === 'playing' && winnerList.length >= targetWinners
 
   useEffect(() => {
@@ -95,10 +97,12 @@ export default function Host({ code }) {
     const rawBoxes = Number(meta.bingoBoxes) || 9
     const boxCount = rawBoxes <= 4 ? 4 : rawBoxes <= 9 ? 9 : rawBoxes <= 16 ? 16 : 25
     const finalMaxWinners = effectiveMaxWinners
+    const finalBingoTarget = effectiveBingoTarget
     const updates = {
       'meta/status': 'playing',
       'meta/startedAt': now,
       'meta/bingoBoxes': boxCount,
+      'meta/bingoTarget': finalBingoTarget,
       'meta/maxWinners': finalMaxWinners,
     }
     Object.keys(players).forEach((pid) => {
@@ -114,7 +118,7 @@ export default function Host({ code }) {
       mode: 'bingo',
       players: playerCount,
       bingoBoxes: boxCount,
-      bingoTarget: meta.bingoTarget || 1,
+      bingoTarget: finalBingoTarget,
       maxWinners: finalMaxWinners,
     })
   }
@@ -226,7 +230,15 @@ export default function Host({ code }) {
                     min={1}
                     max={12}
                     value={meta.bingoTarget ?? 1}
-                    onChange={(e) => setting('bingoTarget', Math.max(1, Number(e.target.value) || 1))}
+                    onChange={(e) => {
+                      const raw = e.target.value
+                      setting('bingoTarget', raw === '' ? '' : Math.max(1, Number(raw)))
+                    }}
+                    onBlur={() => {
+                      if (!meta.bingoTarget || Number(meta.bingoTarget) < 1) {
+                        setting('bingoTarget', 1)
+                      }
+                    }}
                   />
                 </label>
                 <label className="stack small-gap">
@@ -235,11 +247,22 @@ export default function Host({ code }) {
                     type="number"
                     min={1}
                     max={50}
-                    value={effectiveMaxWinners}
-                    onChange={(e) => dbUpdate(`rooms/${code}/meta`, {
-                      maxWinners: Math.max(1, Number(e.target.value) || 1),
-                      customMaxWinners: true,
-                    })}
+                    value={displayMaxWinners}
+                    onChange={(e) => {
+                      const raw = e.target.value
+                      dbUpdate(`rooms/${code}/meta`, {
+                        maxWinners: raw === '' ? '' : Math.max(1, Number(raw)),
+                        customMaxWinners: true,
+                      })
+                    }}
+                    onBlur={() => {
+                      if (!meta.maxWinners || Number(meta.maxWinners) < 1) {
+                        dbUpdate(`rooms/${code}/meta`, {
+                          maxWinners: Math.max(1, playerCount),
+                          customMaxWinners: false,
+                        })
+                      }
+                    }}
                   />
                 </label>
               </div>
@@ -290,7 +313,7 @@ export default function Host({ code }) {
         <section className="stack">
           <h2 className="hand">Social Bingo in progress! 🎯</h2>
           <p className="muted">
-            Goal: <strong>{meta.bingoTarget || 1} Bingo{(meta.bingoTarget || 1) > 1 ? 's' : ''}</strong> ·
+            Goal: <strong>{effectiveBingoTarget} Bingo{effectiveBingoTarget > 1 ? 's' : ''}</strong> ·
             Winners so far: <strong>{winnerList.length} / {targetWinners}</strong>
           </p>
           <Script title="Moderator tip" lines={[
