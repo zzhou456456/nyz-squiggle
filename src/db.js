@@ -3,11 +3,16 @@
 // between tabs of one browser, so the whole flow can be tried without a backend.
 import { initializeApp } from 'firebase/app'
 import {
-  getDatabase, ref, onValue, set, update, push, get, runTransaction,
+  getDatabase, ref, onValue, set, update, push, get, runTransaction, serverTimestamp,
 } from 'firebase/database'
 
 const env = import.meta.env
 export const isLocal = !env.VITE_FIREBASE_DATABASE_URL
+
+export const DEFAULT_FLAGS = {
+  quickSelectTags: true,
+  showBannerAd: true,
+}
 
 let fb = null
 if (!isLocal) {
@@ -20,6 +25,8 @@ if (!isLocal) {
   })
   fb = getDatabase(app)
 }
+
+export const dbNow = () => (isLocal ? Date.now() : serverTimestamp())
 
 // ---------- local fallback ----------
 const KEY = 'samepage-local-db'
@@ -118,5 +125,5 @@ export function dbListen(path, cb) {
 
 // Session-scoped event log for the study. Never contains names or answer text.
 export function logEvent(code, type, data = {}) {
-  return dbPush(`rooms/${code}/events`, { type, t: Date.now(), ...data })
+  return dbPush(`rooms/${code}/events`, { type, t: dbNow(), ...data })
 }

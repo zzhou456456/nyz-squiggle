@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { dbGet, dbListen, dbSet, dbTransaction, dbUpdate, logEvent } from './db'
+import { DEFAULT_FLAGS, dbGet, dbListen, dbSet, dbTransaction, dbUpdate, logEvent } from './db'
 import {
   assignSlots, countBingos, generateBingoBoard, hasDrawing, inkLength, newId,
   orderedMembers, partName, roundState, seamsFor, themeFor, verifyBingoClaim,
@@ -11,11 +11,12 @@ import HowToPlay from './HowToPlay'
 const pidKey = (code) => `squiggle:${code}`
 
 export default function Player({ code, onLeave }) {
-  const [pid, setPid] = useState(() => sessionStorage.getItem(pidKey(code)))
+  const [pid, setPid] = useState(() => localStorage.getItem(pidKey(code)))
   const [meta, setMeta] = useState(undefined)
   const [players, setPlayers] = useState({})
   const [groups, setGroups] = useState({})
   const [bingo, setBingo] = useState({})
+  const [flags, setFlags] = useState(DEFAULT_FLAGS)
 
   useEffect(() => {
     const offs = [
@@ -23,6 +24,7 @@ export default function Player({ code, onLeave }) {
       dbListen(`rooms/${code}/players`, (v) => setPlayers(v || {})),
       dbListen(`rooms/${code}/groups`, (v) => setGroups(v || {})),
       dbListen(`rooms/${code}/bingo`, (v) => setBingo(v || {})),
+      dbListen('config/flags', (v) => setFlags({ ...DEFAULT_FLAGS, ...(v || {}) })),
     ]
     return () => offs.forEach((off) => off())
   }, [code])
@@ -75,7 +77,7 @@ export default function Player({ code, onLeave }) {
           const id = newId()
           await dbSet(`rooms/${code}/players/${id}`, { name, joinedAt: Date.now() })
           await logEvent(code, 'join', { pid: id, mode, late: meta.status === 'playing' })
-          sessionStorage.setItem(pidKey(code), id)
+          localStorage.setItem(pidKey(code), id)
           setPid(id)
         }}
       />
@@ -153,6 +155,7 @@ export default function Player({ code, onLeave }) {
         factsByPid={bingo?.facts || {}}
         board={myBoard}
         winners={bingo?.winners || {}}
+        useQuickTags={flags.quickSelectTags}
       />
     )
   }
@@ -323,12 +326,13 @@ function BingoFactsEntry({ onSubmit }) {
   )
 }
 
-// Screens 4, 5, and 6: Bingo Grid, Claim/Unclaim Modal, and Congrats Overlay
-function BingoPlay({ code, pid, me, meta, players, factsByPid, board, winners }) {
+// Screens 4, 5, and 6: Bingo Grid, Claim/Unclaim Modal (Quick-Select Tags or Typing), and Congrats Overlay
+function BingoPlay({ code, pid, me, meta, players, factsByPid, board, winners, useQuickTags }) {
   const [selectedIdx, setSelectedIdx] = useState(null)
   const [typedName, setTypedName] = useState('')
   const [error, setError] = useState('')
   const [congratsCount, setCongratsCount] = useState(null)
+  const openedAt = useRef(null)
 
   const cells = board.cells || []
   const claims = board.claims || {}
@@ -337,15 +341,29 @@ function BingoPlay({ code, pid, me, meta, players, factsByPid, board, winners })
   const targetBingos = Number(meta.bingoTarget) || 1
   const currentBingos = board.bingos || 0
 
-  async function handleClaim(e) {
-    e.preventDefault()
+  const peerEntries = Object.entries(players || {})
+  const soloTest = peerEntries.length === 1 && peerEntries[0][0] === pid
+  const tagOptions = peerEntries
+    .filter(([id]) => soloTest || id !== pid)
+    .sort((a, b) => (a[1].name || '').localeCompare(b[1].name || ''))
+
+  function openSquare(idx) {
+    openedAt.current = Date.now()
+    setSelectedIdx(idx)
+    setTypedName(claims[idx]?.byName || '')
+    setError('')
+    logEvent(code, 'bingo_square_open', { pid, idx, method: useQuickTags ? 'tags' : 'typing' })
+  }
+
+  async function submitClaim(candidateName, method) {
     if (selectedIdx === null) return
     const cell = cells[selectedIdx]
-    const check = verifyBingoClaim(cell, typedName, players, pid, factsByPid)
+    const ms = openedAt.current ? Date.now() - openedAt.current : null
+    const check = verifyBingoClaim(cell, candidateName, players, pid, factsByPid)
 
     if (!check.ok) {
       setError(check.reason)
-      await logEvent(code, 'bingo_claim_fail', { pid, idx: selectedIdx })
+      await logEvent(code, 'bingo_claim_fail', { pid, idx: selectedIdx, ms, method })
       return
     }
 
@@ -367,15 +385,15 @@ function BingoPlay({ code, pid, me, meta, players, factsByPid, board, winners })
       pid,
       idx: selectedIdx,
       bingos: nextBingos,
+      ms,
+      method,
     })
 
-    // If the player just made a new bingo, celebrate with Screen 6!
     if (nextBingos > currentBingos) {
       setCongratsCount(nextBingos)
       await logEvent(code, 'bingo_line_made', { pid, bingos: nextBingos })
     }
 
-    // If they reached the moderator's target bingos, record them on the Winner board
     if (nextBingos >= targetBingos && !winners[pid]) {
       await dbSet(`rooms/${code}/bingo/winners/${pid}`, {
         name: me.name,
@@ -387,6 +405,11 @@ function BingoPlay({ code, pid, me, meta, players, factsByPid, board, winners })
     setSelectedIdx(null)
     setTypedName('')
     setError('')
+  }
+
+  async function handleFormClaim(e) {
+    e.preventDefault()
+    await submitClaim(typedName, 'typing')
   }
 
   async function handleUnclaim() {
@@ -405,7 +428,6 @@ function BingoPlay({ code, pid, me, meta, players, factsByPid, board, winners })
       bingos: nextBingos,
     })
 
-    // If unclaiming dropped them below the target bingo threshold, remove from winners list
     if (nextBingos < targetBingos && winners[pid]) {
       await dbSet(`rooms/${code}/bingo/winners/${pid}`, null)
     } else if (winners[pid]) {
@@ -451,11 +473,7 @@ function BingoPlay({ code, pid, me, meta, players, factsByPid, board, winners })
               key={idx}
               type="button"
               className={claimed ? 'bingo-cell claimed' : 'bingo-cell'}
-              onClick={() => {
-                setSelectedIdx(idx)
-                setTypedName(claimed?.byName || '')
-                setError('')
-              }}
+              onClick={() => openSquare(idx)}
             >
               <span className="bingo-fact">{cell.text}</span>
               {claimed && <span className="bingo-stamp">✓ {claimed.byName}</span>}
@@ -469,31 +487,56 @@ function BingoPlay({ code, pid, me, meta, players, factsByPid, board, winners })
         <div className="modal-backdrop" onClick={() => setSelectedIdx(null)}>
           <div className="card stack modal-card" onClick={(e) => e.stopPropagation()}>
             <p className="hand big center-text">“{cells[selectedIdx]?.text}”</p>
-            <form className="stack" onSubmit={handleClaim}>
-              <label htmlFor="claim-name" className="muted small center-text">
-                Put in the person's nickname!
-              </label>
-              <input
-                id="claim-name"
-                value={typedName}
-                maxLength={20}
-                autoFocus
-                placeholder="Name"
-                onChange={(e) => { setTypedName(e.target.value); setError('') }}
-              />
-              {error && <p className="error small center-text">{error}</p>}
-              <div className="row">
-                <button type="button" onClick={() => setSelectedIdx(null)}>Cancel</button>
-                {claims[selectedIdx] && (
-                  <button type="button" onClick={handleUnclaim}>
-                    Unclaim square
-                  </button>
-                )}
-                <button type="submit" className="primary" disabled={!typedName.trim()}>
-                  {claims[selectedIdx] ? 'Update ✓' : 'Claim square ✓'}
-                </button>
+            {useQuickTags ? (
+              <div className="stack">
+                <p className="muted small center-text">Tap the person who wrote this:</p>
+                <div className="tag-grid">
+                  {tagOptions.map(([id, p]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={claims[selectedIdx]?.matchedPid === id ? 'tag-btn on' : 'tag-btn'}
+                      onClick={() => submitClaim(p.name, 'tags')}
+                    >
+                      {p.name}
+                    </button>
+                  ))}
+                </div>
+                {error && <p className="error small center-text">{error}</p>}
+                <div className="row" style={{ justifyContent: 'center' }}>
+                  <button type="button" onClick={() => setSelectedIdx(null)}>Cancel</button>
+                  {claims[selectedIdx] && (
+                    <button type="button" onClick={handleUnclaim}>Unclaim</button>
+                  )}
+                </div>
               </div>
-            </form>
+            ) : (
+              <form className="stack" onSubmit={handleFormClaim}>
+                <label htmlFor="claim-name" className="muted small center-text">
+                  Put in the person's nickname!
+                </label>
+                <input
+                  id="claim-name"
+                  value={typedName}
+                  maxLength={20}
+                  autoFocus
+                  placeholder="Name"
+                  onChange={(e) => { setTypedName(e.target.value); setError('') }}
+                />
+                {error && <p className="error small center-text">{error}</p>}
+                <div className="row">
+                  <button type="button" onClick={() => setSelectedIdx(null)}>Cancel</button>
+                  {claims[selectedIdx] && (
+                    <button type="button" onClick={handleUnclaim}>
+                      Unclaim square
+                    </button>
+                  )}
+                  <button type="submit" className="primary" disabled={!typedName.trim()}>
+                    {claims[selectedIdx] ? 'Update ✓' : 'Claim square ✓'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

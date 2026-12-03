@@ -2,7 +2,14 @@
   "rules": {
     ".read": false,
     ".write": false,
+    "config": {
+      "flags": {
+        ".read": true,
+        ".write": true
+      }
+    },
     "rooms": {
+      ".read": true,
       "$code": {
         ".read": true,
         ".write": true,

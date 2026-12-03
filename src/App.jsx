@@ -1,30 +1,54 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { dbGet, dbSet, isLocal, logEvent } from './db'
 import { newRoomCode } from './game'
 import Host from './Host'
 import Player from './Player'
+import Dashboard from './Dashboard'
 import HowToPlay from './HowToPlay'
 import { Ghost, WobbleDefs } from './doodles'
 
 function readParams() {
   const p = new URLSearchParams(window.location.search)
-  return { room: p.get('room')?.toUpperCase() || null, host: p.get('host')?.toUpperCase() || null }
+  return {
+    room: p.get('room')?.toUpperCase() || null,
+    host: p.get('host')?.toUpperCase() || null,
+    dashboard: p.get('dashboard') === '1',
+  }
 }
 
 function go(params) {
   const q = new URLSearchParams(params).toString()
-  window.history.pushState({}, '', `${window.location.pathname}?${q}`)
+  const next = q ? `${window.location.pathname}?${q}` : window.location.pathname
+  window.history.pushState({}, '', next)
 }
 
 export default function App() {
   const [params, setParams] = useState(readParams)
 
+  useEffect(() => {
+    const onPop = () => setParams(readParams())
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
   const open = (p) => { go(p); setParams(readParams()) }
 
   let view
-  if (params.host) view = <Host code={params.host} />
-  else if (params.room) view = <Player code={params.room} onLeave={() => open({})} />
-  else view = <Landing onJoin={(code) => open({ room: code })} onHost={(code) => open({ host: code })} />
+  if (params.dashboard) {
+    view = <Dashboard onBack={() => open({})} onOpenHost={(code) => open({ host: code })} />
+  } else if (params.host) {
+    view = <Host code={params.host} onOpenDashboard={() => open({ dashboard: '1' })} />
+  } else if (params.room) {
+    view = <Player code={params.room} onLeave={() => open({})} />
+  } else {
+    view = (
+      <Landing
+        onJoin={(code) => open({ room: code })}
+        onHost={(code) => open({ host: code })}
+        onOpenDashboard={() => open({ dashboard: '1' })}
+      />
+    )
+  }
 
   return (
     <>
@@ -37,7 +61,7 @@ export default function App() {
   )
 }
 
-function Landing({ onJoin, onHost }) {
+function Landing({ onJoin, onHost, onOpenDashboard }) {
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -71,7 +95,7 @@ function Landing({ onJoin, onHost }) {
   return (
     <main className="screen center">
       <Ghost size={96} className="float" />
-      <h1 className="logo">Squiggle</h1>
+      <h1 className="logo">Pocket Games</h1>
       <p className="tagline">Draw monsters or play Social Bingo together.</p>
       <form className="card stack" onSubmit={join}>
         <label htmlFor="code">Room code</label>
@@ -83,9 +107,15 @@ function Landing({ onJoin, onHost }) {
         {err && <p className="error">{err}</p>}
         <button className="primary">Join</button>
       </form>
-      <button className="link" onClick={host} disabled={busy}>
-        {busy ? 'Creating…' : 'Host a session on this screen'}
-      </button>
+      <div className="row" style={{ justifyContent: 'center' }}>
+        <button className="link" onClick={host} disabled={busy}>
+          {busy ? 'Creating…' : 'Host a session'}
+        </button>
+        <span className="muted">·</span>
+        <button className="link" onClick={onOpenDashboard}>
+          Operations Dashboard
+        </button>
+      </div>
       <HowToPlay />
     </main>
   )

@@ -1,19 +1,20 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
-import { dbListen, dbTransaction, dbUpdate, logEvent } from './db'
+import { DEFAULT_FLAGS, dbListen, dbTransaction, dbUpdate, logEvent } from './db'
 import { generateBingoBoard, hasDrawing, joinUrl, makeGroups, roundState, themeFor } from './game'
 import { Critter, Monster } from './doodles'
 import { exportSession } from './export'
 import HowToPlay from './HowToPlay'
 
 // The shared screen. Carries the room code, rules, moderator setup, and live progress.
-export default function Host({ code }) {
+export default function Host({ code, onOpenDashboard }) {
   const [meta, setMeta] = useState(undefined)
   const [players, setPlayers] = useState({})
   const [groups, setGroups] = useState({})
   const [bingo, setBingo] = useState({})
   const [survey, setSurvey] = useState({})
   const [votes, setVotes] = useState({})
+  const [flags, setFlags] = useState(DEFAULT_FLAGS)
   const [qr, setQr] = useState('')
 
   useEffect(() => {
@@ -24,6 +25,7 @@ export default function Host({ code }) {
       dbListen(`rooms/${code}/bingo`, (v) => setBingo(v || {})),
       dbListen(`rooms/${code}/survey`, (v) => setSurvey(v || {})),
       dbListen(`rooms/${code}/votes`, (v) => setVotes(v || {})),
+      dbListen('config/flags', (v) => setFlags({ ...DEFAULT_FLAGS, ...(v || {}) })),
     ]
     QRCode.toDataURL(joinUrl(code), { margin: 1, width: 360 }).then(setQr)
     return () => offs.forEach((off) => off())
@@ -34,6 +36,11 @@ export default function Host({ code }) {
   const factsMap = bingo?.facts || {}
   const factsSubmittedCount = Object.keys(players).filter((pid) => (factsMap[pid] || []).length >= 3).length
   const allFactsReady = playerCount > 0 && factsSubmittedCount >= playerCount
+
+  // Squiggle: dynamically cap group size options to the current number of participants (min 2, max 5)
+  const maxGroupSize = Math.min(5, Math.max(2, playerCount))
+  const groupSizeOptions = [2, 3, 4, 5].filter((n) => n <= maxGroupSize)
+  const effectiveGroupSize = Math.min(Number(meta?.groupSize) || 3, maxGroupSize)
 
   // Default maxWinners to playerCount unless the moderator explicitly customized it
   const displayMaxWinners = meta?.customMaxWinners
@@ -77,9 +84,14 @@ export default function Host({ code }) {
   const setting = (key, value) => dbUpdate(`rooms/${code}/meta`, { [key]: value })
 
   async function startSquiggle() {
-    const split = makeGroups(Object.keys(players), meta.groupSize)
+    const split = makeGroups(Object.keys(players), effectiveGroupSize)
     const now = Date.now()
-    const updates = { 'meta/status': 'playing', 'meta/startedAt': now }
+    const updates = {
+      'meta/status': 'playing',
+      'meta/startedAt': now,
+      'meta/groupSize': effectiveGroupSize,
+      'meta/flags': flags,
+    }
     split.forEach((pids, i) => {
       const gid = `g${i + 1}`
       updates[`groups/${gid}`] = {
@@ -104,6 +116,7 @@ export default function Host({ code }) {
       'meta/bingoBoxes': boxCount,
       'meta/bingoTarget': finalBingoTarget,
       'meta/maxWinners': finalMaxWinners,
+      'meta/flags': flags,
     }
     Object.keys(players).forEach((pid) => {
       updates[`bingo/boards/${pid}`] = {
@@ -149,6 +162,10 @@ export default function Host({ code }) {
 
   return (
     <main className="host">
+      {flags.showBannerAd && (meta.status === 'lobby' || meta.status === 'ended') && (
+        <SponsorBanner code={code} placement={meta.status} />
+      )}
+
       <header className="host-head">
         <div>
           <p className="muted small">Join at {joinUrl(code).replace(/^https?:\/\//, '').split('?')[0]} with code</p>
@@ -195,8 +212,8 @@ export default function Host({ code }) {
               ]} />
               <div className="row">
                 <label>Group size
-                  <select value={meta.groupSize} onChange={(e) => setting('groupSize', Number(e.target.value))}>
-                    {[2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+                  <select value={effectiveGroupSize} onChange={(e) => setting('groupSize', Number(e.target.value))}>
+                    {groupSizeOptions.map((n) => <option key={n} value={n}>{n}</option>)}
                   </select>
                 </label>
                 <label>Monsters
@@ -318,7 +335,9 @@ export default function Host({ code }) {
           </p>
           <Script title="Moderator tip" lines={[
             '“Walk around and talk to each other to find who matches each box on your Bingo card!”',
-            '“Click a square and type that person\'s nickname to claim it.”',
+            flags.quickSelectTags
+              ? '“Tap a square and select that person\'s name tag to claim it.”'
+              : '“Click a square and type that person\'s nickname to claim it.”',
           ]} />
           <div className="group-grid">
             {Object.entries(players).map(([pid, p]) => {
@@ -363,10 +382,41 @@ export default function Host({ code }) {
         </section>
       )}
 
-      <footer className="host-foot">
+      <footer className="host-foot row" style={{ justifyContent: 'space-between' }}>
         <button className="link" onClick={() => exportSession(code)}>Download study data (CSV)</button>
+        {onOpenDashboard && (
+          <button className="link" onClick={onOpenDashboard}>Facilitator Operations Dashboard →</button>
+        )}
       </footer>
     </main>
+  )
+}
+
+function SponsorBanner({ code, placement }) {
+  const logged = useRef(null)
+  const [claimedDeal, setClaimedDeal] = useState(false)
+
+  useEffect(() => {
+    if (logged.current === placement) return
+    logged.current = placement
+    logEvent(code, 'ad_impression', { placement, sponsor: 'tech_square_boba' })
+  }, [code, placement])
+
+  function handleClick() {
+    setClaimedDeal(true)
+    logEvent(code, 'ad_click', { placement, sponsor: 'tech_square_boba' })
+  }
+
+  return (
+    <aside className="sponsor-banner" aria-label="Campus sponsor">
+      <span className="sponsor-tag">SPONSORED</span>
+      <span className="sponsor-text">
+        🧋 <strong>Tech Square Boba</strong> — Show your club meeting room code <strong>{code}</strong> for 15% off group orders after 6 PM!
+      </span>
+      <button type="button" className="sponsor-cta" onClick={handleClick}>
+        {claimedDeal ? 'Code: POCKET15 ✓' : 'Get Group Perk'}
+      </button>
+    </aside>
   )
 }
 

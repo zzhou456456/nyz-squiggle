@@ -7,10 +7,10 @@ const HEADERS = {
   players: ['session', 'mode', 'player', 'group', 'late_join', 'drawings', 'skips', 'total_ink', 'bingo_squares_claimed', 'bingos_achieved', 'viewed_roster', 'did_survey'],
   rounds: ['session', 'group', 'round', 'theme', 'group_size', 'answered', 'skips', 'reveal', 'seconds_to_last_drawing', 'credits_flipped', 'ready_to_move_on', 'players_using_stamps'],
   answers: ['session', 'group', 'round', 'part', 'player', 'skipped', 'strokes', 'ink_length', 'colors_used', 'used_stamps', 'seconds_to_submit'],
-  bingo: ['session', 'player', 'facts_submitted', 'box_count', 'target_bingos', 'claims_succeeded', 'claims_failed', 'bingos_achieved', 'is_winner', 'seconds_to_win'],
+  bingo: ['session', 'player', 'quick_select_tags', 'banner_ad', 'facts_submitted', 'box_count', 'target_bingos', 'claims_succeeded', 'claims_failed', 'avg_claim_sec', 'bingos_achieved', 'is_winner', 'seconds_to_win'],
   survey: ['session', 'mode', 'player', 'group', 'group_size', 'comfort_1to5', 'play_again_1to5', 'vs_previous_icebreakers', 'english_first_language', 'comment'],
   votes: ['session', 'player', 'voted_group', 'voted_monster', 'own_group'],
-  events: ['session', 'mode', 'seconds_from_start', 'type', 'player', 'group', 'round', 'seconds', 'strokes', 'ink'],
+  events: ['session', 'mode', 'seconds_from_start', 'type', 'player', 'group', 'round', 'seconds', 'method', 'strokes', 'ink'],
 }
 
 function csv(name, rows) {
@@ -35,6 +35,7 @@ function download(name, text) {
 export function buildTables(code, room) {
   const meta = room.meta || {}
   const mode = meta.mode || 'squiggle'
+  const flags = meta.flags || {}
   const t0 = meta.startedAt || meta.createdAt
   const players = Object.entries(room.players || {}).sort((a, b) => a[1].joinedAt - b[1].joinedAt)
   const alias = Object.fromEntries(players.map(([pid], i) => [pid, `P${i + 1}`]))
@@ -80,14 +81,21 @@ export function buildTables(code, room) {
     const w = bingoData.winners?.[pid]
     const claimsCount = Object.keys(b.claims || {}).length
     const failCount = events.filter((e) => e.type === 'bingo_claim_fail' && e.pid === pid).length
+    const claimMs = events
+      .filter((e) => e.type === 'bingo_claim_success' && e.pid === pid && e.ms != null)
+      .map((e) => e.ms)
+    const avgClaimMs = claimMs.length ? claimMs.reduce((s, v) => s + v, 0) / claimMs.length : null
     return {
       session: code,
       player: as(pid),
+      quick_select_tags: flags.quickSelectTags ?? '',
+      banner_ad: flags.showBannerAd ?? '',
       facts_submitted: (bingoData.facts?.[pid] || []).length,
       box_count: meta.bingoBoxes || 9,
       target_bingos: meta.bingoTarget || 1,
       claims_succeeded: claimsCount,
       claims_failed: failCount,
+      avg_claim_sec: sec(avgClaimMs),
       bingos_achieved: b.bingos || 0,
       is_winner: !!w,
       seconds_to_win: w && t0 ? sec(w.at - t0) : '',
@@ -119,7 +127,7 @@ export function buildTables(code, room) {
   const eventRows = events.map((e) => ({
     session: code, mode, seconds_from_start: t0 ? sec(e.t - t0) : '', type: e.type,
     player: e.pid ? as(e.pid) : '', group: e.gid || '', round: e.r != null ? e.r + 1 : '',
-    seconds: sec(e.ms), strokes: e.strokes ?? '', ink: e.ink ?? '',
+    seconds: sec(e.ms), method: e.method || '', strokes: e.strokes ?? '', ink: e.ink ?? '',
   }))
 
   const votes = Object.entries(room.votes || {}).map(([pid, key]) => {
