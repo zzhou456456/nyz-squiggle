@@ -850,11 +850,12 @@ function Finale({ code, pid, gid, group, players, onLeave }) {
 
 const FACES = ['😣', '🙁', '😐', '🙂', '😄']
 
-function Faces({ value, onPick }) {
+function Faces({ value, onPick, reverse = false }) {
+  const list = reverse ? [...FACES].reverse() : FACES
   return (
     <div className="scale">
-      {FACES.map((f, i) => (
-        <button type="button" key={f} className={value === i + 1 ? 'on' : ''} aria-label={`${i + 1} of 5`} onClick={() => onPick(i + 1)}>
+      {list.map((f, i) => (
+        <button type="button" key={i} className={value === i + 1 ? 'on' : ''} aria-label={`${i + 1} of 5`} onClick={() => onPick(i + 1)}>
           <span className="face">{f}</span><span className="small">{i + 1}</span>
         </button>
       ))}
@@ -869,7 +870,7 @@ function Survey({ code, pid, gid, groupSize, onDone }) {
     l1: '',
     vsBefore: '',
     adNoticed: '',
-    adDistracting: '',
+    adDistracting: 0,
     comment: '',
   })
   const set = (k, v) => setA((s) => ({ ...s, [k]: v }))
@@ -913,7 +914,7 @@ function Survey({ code, pid, gid, groupSize, onDone }) {
               type="button"
               key={v}
               className={a.adNoticed === v ? 'on' : ''}
-              onClick={() => setA((s) => ({ ...s, adNoticed: v, adDistracting: v === 'No' ? '' : s.adDistracting }))}
+              onClick={() => setA((s) => ({ ...s, adNoticed: v, adDistracting: v === 'No' ? 0 : s.adDistracting }))}
             >
               {v}
             </button>
@@ -923,13 +924,8 @@ function Survey({ code, pid, gid, groupSize, onDone }) {
       {a.adNoticed === 'Yes' && (
         <fieldset>
           <legend>How distracting was the sponsor banner?</legend>
-          <div className="choices">
-            {['Not at all', 'Slightly', 'Very distracting'].map((v) => (
-              <button type="button" key={v} className={a.adDistracting === v ? 'on' : ''} onClick={() => set('adDistracting', v)}>
-                {v}
-              </button>
-            ))}
-          </div>
+          <span className="muted small">1 = Not at all · 5 = Very distracting</span>
+          <Faces value={a.adDistracting} onPick={(v) => set('adDistracting', v)} reverse />
         </fieldset>
       )}
       <label>Anything awkward? (optional)

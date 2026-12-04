@@ -305,6 +305,19 @@ form.card label { font-family: var(--hand); font-weight: 700; font-size: 1.2rem;
   box-shadow: 2px 2px 0 var(--ink);
 }
 
+.player-ad-wrap {
+  max-width: 480px;
+  margin: 10px auto 0;
+  padding: 0 16px;
+}
+.sponsor-banner.compact {
+  padding: 6px 10px;
+  font-size: 0.8rem;
+  gap: 8px;
+}
+.sponsor-banner.compact .sponsor-text { min-width: 120px; }
+.sponsor-banner.compact .sponsor-cta { padding: 4px 10px; font-size: 0.78rem; }
+
 .dash-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
@@ -312,6 +325,35 @@ form.card label { font-family: var(--hand); font-weight: 700; font-size: 1.2rem;
 }
 .stat-card { display: grid; gap: 4px; }
 .stat-val { font-family: var(--hand); font-size: 2rem; font-weight: 700; line-height: 1.1; }
+
+.ctr-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+  margin-top: 4px;
+}
+.ctr-table th,
+.ctr-table td {
+  padding: 10px 12px;
+  text-align: left;
+  border-bottom: 1.5px solid var(--line);
+}
+.ctr-table th {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  border-bottom: 2px solid var(--ink);
+  padding-bottom: 8px;
+}
+.ctr-table th:not(:first-child),
+.ctr-table td:not(:first-child) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ctr-table tbody tr:last-child td { border-bottom: none; }
+.ctr-table tbody tr:hover { background: rgba(0, 0, 0, 0.03); }
 
 .flag-row {
   display: flex;
