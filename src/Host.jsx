@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import QRCode from 'qrcode'
 import { DEFAULT_FLAGS, dbListen, dbTransaction, dbUpdate, logEvent } from './db'
 import { generateBingoBoard, hasDrawing, joinUrl, makeGroups, roundState, themeFor } from './game'
 import { Critter, Monster } from './doodles'
 import { exportSession } from './export'
 import HowToPlay from './HowToPlay'
+import SponsorBanner from './SponsorBanner'
 
 // The shared screen. Carries the room code, rules, moderator setup, and live progress.
 export default function Host({ code, onOpenDashboard }) {
@@ -162,8 +163,8 @@ export default function Host({ code, onOpenDashboard }) {
 
   return (
     <main className="host">
-      {flags.showBannerAd && (meta.status === 'lobby' || meta.status === 'ended') && (
-        <SponsorBanner code={code} placement={meta.status} />
+      {flags.adHost && (meta.status === 'lobby' || meta.status === 'ended') && (
+        <SponsorBanner code={code} placement={`host_${meta.status}`} />
       )}
 
       <header className="host-head">
@@ -389,34 +390,6 @@ export default function Host({ code, onOpenDashboard }) {
         )}
       </footer>
     </main>
-  )
-}
-
-function SponsorBanner({ code, placement }) {
-  const logged = useRef(null)
-  const [claimedDeal, setClaimedDeal] = useState(false)
-
-  useEffect(() => {
-    if (logged.current === placement) return
-    logged.current = placement
-    logEvent(code, 'ad_impression', { placement, sponsor: 'tech_square_boba' })
-  }, [code, placement])
-
-  function handleClick() {
-    setClaimedDeal(true)
-    logEvent(code, 'ad_click', { placement, sponsor: 'tech_square_boba' })
-  }
-
-  return (
-    <aside className="sponsor-banner" aria-label="Campus sponsor">
-      <span className="sponsor-tag">SPONSORED</span>
-      <span className="sponsor-text">
-        🧋 <strong>Tech Square Boba</strong> — Show your club meeting room code <strong>{code}</strong> for 15% off group orders after 6 PM!
-      </span>
-      <button type="button" className="sponsor-cta" onClick={handleClick}>
-        {claimedDeal ? 'Code: POCKET15 ✓' : 'Get Group Perk'}
-      </button>
-    </aside>
   )
 }
 

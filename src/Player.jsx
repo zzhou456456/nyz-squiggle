@@ -7,6 +7,7 @@ import {
 import { Critter, Monster, PartDiagram } from './doodles'
 import DrawPad from './DrawPad'
 import HowToPlay from './HowToPlay'
+import SponsorBanner from './SponsorBanner'
 
 const pidKey = (code) => `squiggle:${code}`
 
@@ -84,20 +85,45 @@ export default function Player({ code, onLeave }) {
     )
   }
 
+  // Determine which sponsor banner placement (if any) is enabled on this player's screen
+  let adPlacement = null
+  if (meta.status === 'ended' || meta.status === 'parade') {
+    if (flags.adPlayerEnd) adPlacement = 'player_end'
+  } else if (
+    meta.status === 'lobby'
+    || (mode === 'bingo' && (!bingo?.facts?.[pid] || !bingo?.boards?.[pid]))
+    || (mode === 'squiggle' && (!me.group || !groups[me.group]))
+  ) {
+    if (flags.adPlayerLobby) adPlacement = 'player_lobby'
+  } else if (flags.adPlayerGame) {
+    adPlacement = 'player_game'
+  }
+
+  const wrap = (content) => (
+    <>
+      {adPlacement && (
+        <div className="player-ad-wrap">
+          <SponsorBanner code={code} placement={adPlacement} compact />
+        </div>
+      )}
+      {content}
+    </>
+  )
+
   // ---------- SOCIAL BINGO FLOW ----------
   if (mode === 'bingo') {
     const myFacts = bingo?.facts?.[pid]
     const myBoard = bingo?.boards?.[pid]
 
     if (meta.status === 'ended') {
-      return <BingoFinale code={code} pid={pid} myBoard={myBoard} players={players} onLeave={onLeave} />
+      return wrap(<BingoFinale code={code} pid={pid} myBoard={myBoard} players={players} onLeave={onLeave} />)
     }
 
     if (meta.status === 'parade') {
       const winners = Object.entries(bingo?.winners || {})
         .sort((a, b) => a[1].at - b[1].at)
         .map(([, w]) => w)
-      return (
+      return wrap(
         <main className="screen stack center">
           <h2 className="hand big-title">Game Over</h2>
           <div className="card stack winner-board">
@@ -122,7 +148,7 @@ export default function Player({ code, onLeave }) {
 
     // Screen 2: Tell us three fun facts about you
     if (!myFacts) {
-      return (
+      return wrap(
         <BingoFactsEntry
           onSubmit={async (facts) => {
             await dbSet(`rooms/${code}/bingo/facts/${pid}`, facts)
@@ -134,7 +160,7 @@ export default function Player({ code, onLeave }) {
 
     // Screen 3: Loading / generating a bingo for you...
     if (meta.status === 'lobby' || !myBoard) {
-      return (
+      return wrap(
         <main className="screen center stack">
           <div className="spinner" aria-hidden="true" />
           <h2 className="hand big-title">loading</h2>
@@ -145,7 +171,7 @@ export default function Player({ code, onLeave }) {
     }
 
     // Screens 4, 5, and 6: Interactive Bingo Board + Claim Modal + Congrats Screen
-    return (
+    return wrap(
       <BingoPlay
         code={code}
         pid={pid}
@@ -163,7 +189,7 @@ export default function Player({ code, onLeave }) {
   // ---------- SQUIGGLE FLOW ----------
   if (meta.status === 'lobby' || !me.group || !groups[me.group]) {
     const n = Object.keys(players).length
-    return (
+    return wrap(
       <main className="screen center stack">
         <p className="muted small">Room {code}</p>
         <Critter />
@@ -177,13 +203,13 @@ export default function Player({ code, onLeave }) {
   const gid = me.group
   const group = groups[gid]
   if (meta.status === 'ended') {
-    return <Finale code={code} pid={pid} gid={gid} group={group} players={players} onLeave={onLeave} />
+    return wrap(<Finale code={code} pid={pid} gid={gid} group={group} players={players} onLeave={onLeave} />)
   }
   if (meta.status === 'parade') {
-    return <Vote code={code} pid={pid} gid={gid} groups={groups} />
+    return wrap(<Vote code={code} pid={pid} gid={gid} groups={groups} />)
   }
   if ((group.round || 0) >= meta.rounds) {
-    return (
+    return wrap(
       <main className="screen stack center">
         <h2 className="hand big-title">All done!</h2>
         <p className="muted">Waiting for the other groups. Then: the monster parade on the big screen 🏆</p>
@@ -191,7 +217,7 @@ export default function Player({ code, onLeave }) {
       </main>
     )
   }
-  return <Round code={code} pid={pid} gid={gid} group={group} players={players} rounds={meta.rounds} />
+  return wrap(<Round code={code} pid={pid} gid={gid} group={group} players={players} rounds={meta.rounds} />)
 }
 
 async function addToSmallestGroup(code, pid) {
@@ -837,9 +863,17 @@ function Faces({ value, onPick }) {
 }
 
 function Survey({ code, pid, gid, groupSize, onDone }) {
-  const [a, setA] = useState({ comfort: 0, again: 0, l1: '', vsBefore: '', comment: '' })
+  const [a, setA] = useState({
+    comfort: 0,
+    again: 0,
+    l1: '',
+    vsBefore: '',
+    adNoticed: '',
+    adDistracting: '',
+    comment: '',
+  })
   const set = (k, v) => setA((s) => ({ ...s, [k]: v }))
-  const ready = a.comfort && a.again && a.l1 && a.vsBefore
+  const ready = a.comfort && a.again && a.l1 && a.vsBefore && a.adNoticed && (a.adNoticed === 'No' || a.adDistracting)
 
   async function submit(e) {
     e.preventDefault()
@@ -850,7 +884,7 @@ function Survey({ code, pid, gid, groupSize, onDone }) {
 
   return (
     <form className="card stack survey" onSubmit={submit}>
-      <h3 className="hand">4 quick questions <span className="muted small">(anonymous)</span></h3>
+      <h3 className="hand">Quick post-game survey <span className="muted small">(anonymous)</span></h3>
       <fieldset>
         <legend>How comfortable did you feel?</legend>
         <Faces value={a.comfort} onPick={(v) => set('comfort', v)} />
@@ -871,6 +905,33 @@ function Survey({ code, pid, gid, groupSize, onDone }) {
           <button type="button" key={v} className={a.l1 === v ? 'on' : ''} onClick={() => set('l1', v)}>{v}</button>
         ))}</div>
       </fieldset>
+      <fieldset>
+        <legend>Did you notice the sponsor banner?</legend>
+        <div className="choices" style={{ gridTemplateColumns: '1fr 1fr' }}>
+          {['Yes', 'No'].map((v) => (
+            <button
+              type="button"
+              key={v}
+              className={a.adNoticed === v ? 'on' : ''}
+              onClick={() => setA((s) => ({ ...s, adNoticed: v, adDistracting: v === 'No' ? '' : s.adDistracting }))}
+            >
+              {v}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+      {a.adNoticed === 'Yes' && (
+        <fieldset>
+          <legend>How distracting was the sponsor banner?</legend>
+          <div className="choices">
+            {['Not at all', 'Slightly', 'Very distracting'].map((v) => (
+              <button type="button" key={v} className={a.adDistracting === v ? 'on' : ''} onClick={() => set('adDistracting', v)}>
+                {v}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      )}
       <label>Anything awkward? (optional)
         <textarea rows={2} maxLength={300} value={a.comment} onChange={(e) => set('comment', e.target.value)} />
       </label>

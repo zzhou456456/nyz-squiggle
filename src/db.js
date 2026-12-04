@@ -11,7 +11,10 @@ export const isLocal = !env.VITE_FIREBASE_DATABASE_URL
 
 export const DEFAULT_FLAGS = {
   quickSelectTags: true,
-  showBannerAd: true,
+  adHost: true,
+  adPlayerLobby: false,
+  adPlayerGame: false,
+  adPlayerEnd: false,
 }
 
 let fb = null

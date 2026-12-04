@@ -3,6 +3,13 @@ import { DEFAULT_FLAGS, dbListen, dbSet, dbUpdate } from './db'
 import { roundState } from './game'
 import { exportSession } from './export'
 
+const AD_TOGGLES = [
+  { key: 'adHost', label: 'Host Screen (Lobby & Results)', desc: 'Shared projector/laptop display before and after the game.' },
+  { key: 'adPlayerLobby', label: 'Player Lobby / Waiting Screen', desc: 'Shown on phones while waiting or entering fun facts.' },
+  { key: 'adPlayerGame', label: 'Player Active Gameplay', desc: 'Shown at the top of phones during Social Bingo or Squiggle.' },
+  { key: 'adPlayerEnd', label: 'Player Results & Survey', desc: 'Shown on phones during the final recap and survey.' },
+]
+
 export default function Dashboard({ onBack, onOpenHost }) {
   const [rooms, setRooms] = useState(undefined)
   const [flags, setFlags] = useState(DEFAULT_FLAGS)
@@ -39,6 +46,7 @@ export default function Dashboard({ onBack, onOpenHost }) {
       <section className="card stack">
         <h2 className="hand">A/B Testing &amp; Feature Flags</h2>
         <p className="muted small">Changes sync live to all active host displays and player phones.</p>
+
         <div className="flag-row">
           <div>
             <strong>Quick-Select Name Tags (Social Bingo)</strong>
@@ -57,23 +65,21 @@ export default function Dashboard({ onBack, onOpenHost }) {
           </button>
         </div>
 
-        <div className="flag-row">
-          <div>
-            <strong>Campus Sponsor Banner (Host Screen Only)</strong>
-            <p className="muted small">
-              {flags.showBannerAd
-                ? 'ON: Showing sponsor banner on host lobby & results screens.'
-                : 'OFF: Sponsor banner hidden for A/B join-time testing.'}
-            </p>
+        {AD_TOGGLES.map((t) => (
+          <div key={t.key} className="flag-row">
+            <div>
+              <strong>Sponsor Banner: {t.label}</strong>
+              <p className="muted small">{t.desc}</p>
+            </div>
+            <button
+              type="button"
+              className={flags[t.key] ? 'toggle-btn on' : 'toggle-btn'}
+              onClick={() => toggleFlag(t.key)}
+            >
+              {flags[t.key] ? 'ON · Visible' : 'OFF · Hidden'}
+            </button>
           </div>
-          <button
-            type="button"
-            className={flags.showBannerAd ? 'toggle-btn on' : 'toggle-btn'}
-            onClick={() => toggleFlag('showBannerAd')}
-          >
-            {flags.showBannerAd ? 'ON · Visible' : 'OFF · Hidden'}
-          </button>
-        </div>
+        ))}
       </section>
 
       {/* Cross-Session Analytics */}
@@ -102,10 +108,35 @@ export default function Dashboard({ onBack, onOpenHost }) {
             </span>
           </div>
           <div className="card stat-card">
-            <span className="muted small">Sponsor Banner</span>
-            <span className="stat-val">{stats.adImpressions} views</span>
-            <span className="muted small">{stats.adClicks} perk clicks</span>
+            <span className="muted small">Overall Sponsor CTR</span>
+            <span className="stat-val">{stats.overallCtr}%</span>
+            <span className="muted small">{stats.adClicks} clicks / {stats.adImpressions} views</span>
           </div>
+        </div>
+
+        {/* Sponsor CTR Breakdown by Placement */}
+        <div className="card stack">
+          <h3 className="hand">Sponsor Click-Through Rate (CTR) by Placement</h3>
+          <table className="ctr-table">
+            <thead>
+              <tr>
+                <th>Placement</th>
+                <th>Views</th>
+                <th>Clicks</th>
+                <th>CTR (Clicks / Views)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {stats.adByPlacement.map((row) => (
+                <tr key={row.key}>
+                  <td><strong>{row.label}</strong></td>
+                  <td>{row.views}</td>
+                  <td>{row.clicks}</td>
+                  <td><strong>{row.ctr}%</strong></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </section>
 
@@ -164,7 +195,7 @@ function RoomRow({ room, onOpenHost }) {
           <span className="badge">{mode === 'bingo' ? '🎯 Social Bingo' : '👾 Squiggle'}</span>
           {meta.flags && (
             <span className="muted small">
-              {meta.flags.quickSelectTags ? 'Tags' : 'Typing'} · {meta.flags.showBannerAd ? 'Ad ON' : 'Ad OFF'}
+              {meta.flags.quickSelectTags ? 'Tags' : 'Typing'}
             </span>
           )}
         </div>
@@ -209,6 +240,14 @@ function RoomRow({ room, onOpenHost }) {
   )
 }
 
+function normalizePlacement(p) {
+  if (!p || p === 'lobby' || p === 'ended' || p.startsWith('host_')) return 'host'
+  if (p === 'player_lobby') return 'player_lobby'
+  if (p === 'player_game') return 'player_game'
+  if (p === 'player_end') return 'player_end'
+  return 'host'
+}
+
 function computeAnalytics(roomList) {
   let totalPlayers = 0
   let activeSessions = 0
@@ -223,6 +262,13 @@ function computeAnalytics(roomList) {
   let adImpressions = 0
   let adClicks = 0
 
+  const buckets = {
+    host: { label: 'Host Screen (Lobby & Results)', views: 0, clicks: 0 },
+    player_lobby: { label: 'Player Lobby / Waiting', views: 0, clicks: 0 },
+    player_game: { label: 'Player Active Gameplay', views: 0, clicks: 0 },
+    player_end: { label: 'Player Results & Survey', views: 0, clicks: 0 },
+  }
+
   roomList.forEach((room) => {
     const status = room.meta?.status
     if (status === 'lobby' || status === 'playing' || status === 'parade') activeSessions++
@@ -236,8 +282,14 @@ function computeAnalytics(roomList) {
     })
 
     Object.values(room.events || {}).forEach((e) => {
-      if (e.type === 'ad_impression') adImpressions++
-      if (e.type === 'ad_click') adClicks++
+      if (e.type === 'ad_impression') {
+        adImpressions++
+        buckets[normalizePlacement(e.placement)].views++
+      }
+      if (e.type === 'ad_click') {
+        adClicks++
+        buckets[normalizePlacement(e.placement)].clicks++
+      }
       if (e.type === 'bingo_claim_success') {
         const m = e.method || 'typing'
         if (m === 'tags') {
@@ -258,6 +310,7 @@ function computeAnalytics(roomList) {
 
   const avg = (arr) => (arr.length ? (arr.reduce((s, v) => s + v, 0) / arr.length).toFixed(1) : null)
   const pct = (part, total) => (total ? Math.round((part / total) * 100) : null)
+  const ctr = (clicks, views) => (views > 0 ? ((clicks / views) * 100).toFixed(1) : '0.0')
 
   return {
     totalSessions: roomList.length,
@@ -272,5 +325,13 @@ function computeAnalytics(roomList) {
     typingFailPct: pct(typingFail, typingOk + typingFail),
     adImpressions,
     adClicks,
+    overallCtr: ctr(adClicks, adImpressions),
+    adByPlacement: Object.entries(buckets).map(([key, b]) => ({
+      key,
+      label: b.label,
+      views: b.views,
+      clicks: b.clicks,
+      ctr: ctr(b.clicks, b.views),
+    })),
   }
 }
