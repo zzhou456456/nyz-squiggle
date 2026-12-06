@@ -1,3 +1,15 @@
 {
-  "projects": { "default": "testing-11997" }
+  "projects": {
+    "default": "testing-11997"
+  },
+  "targets": {
+    "testing-11997": {
+      "hosting": {
+        "app": [
+          "pocket-games-nyz"
+        ]
+      }
+    }
+  },
+  "etags": {}
 }
